@@ -21,10 +21,15 @@ untracked):
 - A blue dot marks files whose diff changed since you last expanded them; rows flash on
   live updates.
 
-**Bottom — the branch.** An overview line (branch name, commits ahead of the merge-base with
-upstream/main/master — or the last 30 commits as a fallback — files touched, total +/−) above
-an accordion of commits, latest first. Expanding a commit lazily loads its per-file diffs
-(cached; commits are immutable).
+**Bottom — the branch.** An overview line (branch name, commits ahead of its base, files
+touched, total +/−) above an accordion of commits, latest first. Expanding a commit lazily
+loads its per-file diffs (cached; commits are immutable).
+
+The base is the branch this one is stacked on — of the branches whose tip is an ancestor of
+`HEAD`, the one `HEAD` is fewest commits ahead of — so a branch stacked on another shows only
+its own commits rather than repeating the whole stack's. When no branch is an ancestor, it
+falls back to the merge-base with `@{upstream}`, `origin/main`, `origin/master`, `main`, or
+`master`, and to the last 30 commits when nothing diverges (e.g. sitting on `main` itself).
 
 **Third section — the Claude session.** Live view of the most recent Claude Code chat for this
 folder (tailed from `~/.claude/projects/<folder>/`). One message at a time with a range

@@ -144,9 +144,47 @@ export async function discardFile(root: string, p: string, status: Status): Prom
 }
 
 /**
- * Commits unique to the current branch: everything since the merge-base with the
- * first resolvable base ref (upstream, then main/master). Falls back to the last
- * 30 commits when no base diverges (e.g. sitting on main itself).
+ * The local branch this one is stacked on: of the branches whose tip is an ancestor of
+ * HEAD, the one HEAD is fewest commits ahead of. Git records no parent branch, so this
+ * is inferred — but it is what makes a branch stacked on another show only its own
+ * commits instead of repeating the whole stack's.
+ */
+async function nearestParentBranch(
+  root: string,
+  current: string,
+  head: string
+): Promise<{ ref: string; mergeBase: string } | undefined> {
+  let refs: string;
+  try {
+    // --merged HEAD is exactly the ancestor set, so no per-branch merge-base call is needed
+    refs = await git(
+      ['for-each-ref', '--merged', 'HEAD', '--format=%(refname:short) %(objectname)', 'refs/heads'],
+      root
+    );
+  } catch {
+    return undefined;
+  }
+
+  let best: { ref: string; mergeBase: string; ahead: number } | undefined;
+  for (const line of refs.split('\n')) {
+    const [ref, tip] = line.trim().split(' ');
+    if (!ref || !tip || ref === current || tip === head) continue;
+    let ahead: number;
+    try {
+      ahead = parseInt((await git(['rev-list', '--count', `${tip}..HEAD`], root)).trim(), 10);
+    } catch {
+      continue;
+    }
+    if (!(ahead > 0)) continue;
+    if (!best || ahead < best.ahead) best = { ref, mergeBase: tip, ahead };
+  }
+  return best && { ref: best.ref, mergeBase: best.mergeBase };
+}
+
+/**
+ * Commits unique to the current branch: everything since the merge-base with its base —
+ * the nearest branch it is stacked on, else the first resolvable of upstream, main,
+ * master. Falls back to the last 30 commits when no base diverges (e.g. sitting on main).
  */
 export async function collectBranch(root: string): Promise<BranchInfo> {
   let name = 'HEAD';
@@ -172,16 +210,23 @@ export async function collectBranch(root: string): Promise<BranchInfo> {
 
   let baseRef: string | undefined;
   let range: string | undefined;
-  for (const cand of ['@{upstream}', 'origin/main', 'origin/master', 'main', 'master']) {
-    try {
-      const mb = (await git(['merge-base', 'HEAD', cand], root)).trim();
-      if (mb && mb !== head) {
-        baseRef = cand;
-        range = `${mb}..HEAD`;
-        break;
+
+  const parent = await nearestParentBranch(root, name, head);
+  if (parent) {
+    baseRef = parent.ref;
+    range = `${parent.mergeBase}..HEAD`;
+  } else {
+    for (const cand of ['@{upstream}', 'origin/main', 'origin/master', 'main', 'master']) {
+      try {
+        const mb = (await git(['merge-base', 'HEAD', cand], root)).trim();
+        if (mb && mb !== head) {
+          baseRef = cand;
+          range = `${mb}..HEAD`;
+          break;
+        }
+      } catch {
+        // candidate ref doesn't exist; try the next
       }
-    } catch {
-      // candidate ref doesn't exist; try the next
     }
   }
 

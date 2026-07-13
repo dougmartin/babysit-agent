@@ -2,7 +2,7 @@
   "name": "babysit-agent",
   "displayName": "Babysit Agent",
   "description": "Live accordion view of uncommitted changes in the current workspace",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "dmartin",
   "private": true,
   "engines": {
@@ -62,7 +62,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test": "npm run compile && node test/prompts.test.js",
+    "test": "npm run compile && node --test test/*.test.js",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile"
   },
