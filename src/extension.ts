@@ -546,6 +546,7 @@ class ChangesPanel {
     </div>
     <div id="prompts-toolbar">
       <input id="prompt-search" type="text" placeholder="search prompts…" spellcheck="false">
+      <button id="prompt-search-clear" class="flat-btn" title="Clear filter" disabled>✕</button>
     </div>
     <div id="prompts-list" class="scroll-area"></div>
   </div>

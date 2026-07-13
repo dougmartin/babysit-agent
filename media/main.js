@@ -303,10 +303,26 @@
     window.addEventListener('mouseup', onUp);
   });
 
+  const promptSearchClearEl = /** @type {HTMLButtonElement} */ ($('prompt-search-clear'));
+
+  function syncSearchClear() {
+    promptSearchClearEl.disabled = promptSearchEl.value === '';
+  }
+
   promptSearchEl.value = state.promptSearch;
+  syncSearchClear();
   promptSearchEl.addEventListener('input', () => {
     state.promptSearch = promptSearchEl.value;
+    syncSearchClear();
     renderPrompts();
+  });
+
+  promptSearchClearEl.addEventListener('click', () => {
+    promptSearchEl.value = '';
+    state.promptSearch = '';
+    syncSearchClear();
+    renderPrompts();
+    promptSearchEl.focus();
   });
 
   $('prompt-import').addEventListener('click', () => vscode.postMessage({ type: 'promptImport' }));
