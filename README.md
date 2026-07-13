@@ -6,7 +6,8 @@ workspace — useful for watching what an AI agent is doing to your repo while i
 ## Usage
 
 Run **Babysit Agent: Show Changes** from the command palette (F1). The panel is split in two
-(draggable divider; each half collapses):
+(draggable divider; clicking anywhere on a section's header bar collapses/expands it — except
+on the controls sitting in that bar, which do their own thing):
 
 **Top — uncommitted changes.** Every file that differs from `HEAD` (staged, unstaged, and
 untracked):

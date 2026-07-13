@@ -107,6 +107,19 @@ body.dragging {
   display: none;
 }
 
+/* the bar of a collapsible section is itself the toggle (the prompts bar is not) */
+#top-section > .section-bar,
+#bottom-section > .section-bar,
+#session-section > .section-bar {
+  cursor: pointer;
+}
+
+#top-section > .section-bar:hover,
+#bottom-section > .section-bar:hover,
+#session-section > .section-bar:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+
 .section-bar {
   display: flex;
   align-items: center;

@@ -207,7 +207,11 @@
     ['bottom-collapse', 'bottomCollapsed'],
     ['session-collapse', 'sessionCollapsed'],
   ]) {
-    $(btn).addEventListener('click', () => {
+    // the whole bar toggles the section; controls sitting in it (mark reviewed,
+    // since mark, …) do their own thing — only the chevron button falls through
+    $(btn).closest('.section-bar').addEventListener('click', (e) => {
+      const t = /** @type {HTMLElement} */ (e.target);
+      if (t.closest('button, input, select, a') && !t.closest('.collapse-btn')) return;
       state[key] = !state[key];
       applyLayout();
       saveState();
