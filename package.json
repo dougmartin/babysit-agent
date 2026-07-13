@@ -2,7 +2,7 @@
   "name": "babysit-agent",
   "displayName": "Babysit Agent",
   "description": "Live accordion view of uncommitted changes in the current workspace",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "publisher": "dmartin",
   "private": true,
   "engines": {
@@ -11,7 +11,9 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onWebviewPanel:babysitAgent.changes"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [

@@ -10,9 +10,11 @@
     pathQuery: saved.pathQuery || '',
     sinceMark: saved.sinceMark || false,
     tickerOpen: saved.tickerOpen || false,
-    topPct: typeof saved.topPct === 'number' ? saved.topPct : 50,
+    topPct: typeof saved.topPct === 'number' ? saved.topPct : 40,
+    botPct: typeof saved.botPct === 'number' ? saved.botPct : 30,
     topCollapsed: saved.topCollapsed || false,
     bottomCollapsed: saved.bottomCollapsed || false,
+    sessionCollapsed: saved.sessionCollapsed || false,
     mark: saved.mark || null, // { head, hashes: {path: diffHash} }
   };
   const expanded = new Set(saved.expanded || []);
@@ -32,6 +34,11 @@
   const commitCache = new Map();
   const pendingCommits = new Set();
 
+  /** Claude session state: follow=true pins the scrubber to the latest message */
+  let session = null; // {id, title, startIndex, messages}
+  let follow = true;
+  let anchorAbs = 0; // absolute message index when not following
+
   function saveState() {
     vscode.setState({
       sort: state.sort,
@@ -40,8 +47,10 @@
       sinceMark: state.sinceMark,
       tickerOpen: state.tickerOpen,
       topPct: state.topPct,
+      botPct: state.botPct,
       topCollapsed: state.topCollapsed,
       bottomCollapsed: state.bottomCollapsed,
+      sessionCollapsed: state.sessionCollapsed,
       mark: state.mark,
       expanded: [...expanded],
       expandedCommits: [...expandedCommits],
@@ -166,56 +175,75 @@
     saveState();
   });
 
-  // ---------- split layout ----------
-  $('top-collapse').addEventListener('click', () => {
-    state.topCollapsed = !state.topCollapsed;
-    applyLayout();
-    saveState();
-  });
-  $('bottom-collapse').addEventListener('click', () => {
-    state.bottomCollapsed = !state.bottomCollapsed;
-    applyLayout();
-    saveState();
-  });
+  // ---------- split layout (three sections, two dividers) ----------
+  const sessionSection = $('session-section');
+  const divider2El = $('divider2');
 
-  function applyLayout() {
-    topSection.classList.toggle('collapsed', state.topCollapsed);
-    bottomSection.classList.toggle('collapsed', state.bottomCollapsed);
-    $('top-collapse').textContent = state.topCollapsed ? '▸' : '▾';
-    $('bottom-collapse').textContent = state.bottomCollapsed ? '▸' : '▾';
-    const bothOpen = !state.topCollapsed && !state.bottomCollapsed;
-    dividerEl.style.display = bothOpen ? '' : 'none';
-    if (state.topCollapsed) {
-      topSection.style.flex = '0 0 auto';
-      bottomSection.style.flex = state.bottomCollapsed ? '0 0 auto' : '1 1 0';
-    } else if (state.bottomCollapsed) {
-      topSection.style.flex = '1 1 0';
-      bottomSection.style.flex = '0 0 auto';
-    } else {
-      topSection.style.flex = `0 0 ${state.topPct}%`;
-      bottomSection.style.flex = '1 1 0';
-    }
+  for (const [btn, key] of [
+    ['top-collapse', 'topCollapsed'],
+    ['bottom-collapse', 'bottomCollapsed'],
+    ['session-collapse', 'sessionCollapsed'],
+  ]) {
+    $(btn).addEventListener('click', () => {
+      state[key] = !state[key];
+      applyLayout();
+      saveState();
+    });
   }
 
-  dividerEl.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    document.body.classList.add('dragging');
-    const onMove = (ev) => {
-      const total = document.body.clientHeight;
-      const headerH = tickerEl.offsetTop + tickerEl.offsetHeight;
-      const pct = ((ev.clientY - headerH) / Math.max(1, total - headerH)) * 100;
-      state.topPct = Math.min(85, Math.max(10, pct));
-      applyLayout();
+  function applyLayout() {
+    const open = {
+      top: !state.topCollapsed,
+      bottom: !state.bottomCollapsed,
+      session: !state.sessionCollapsed,
     };
-    const onUp = () => {
-      document.body.classList.remove('dragging');
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      saveState();
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  });
+    topSection.classList.toggle('collapsed', !open.top);
+    bottomSection.classList.toggle('collapsed', !open.bottom);
+    sessionSection.classList.toggle('collapsed', !open.session);
+    $('top-collapse').textContent = open.top ? '▾' : '▸';
+    $('bottom-collapse').textContent = open.bottom ? '▾' : '▸';
+    $('session-collapse').textContent = open.session ? '▾' : '▸';
+
+    // last open section stretches; earlier open sections keep their percentage
+    const lastOpen = open.session ? 'session' : open.bottom ? 'bottom' : 'top';
+    topSection.style.flex = !open.top
+      ? '0 0 auto'
+      : lastOpen === 'top'
+        ? '1 1 0'
+        : `0 0 ${state.topPct}%`;
+    bottomSection.style.flex = !open.bottom
+      ? '0 0 auto'
+      : lastOpen === 'bottom'
+        ? '1 1 0'
+        : `0 0 ${state.botPct}%`;
+    sessionSection.style.flex = !open.session ? '0 0 auto' : '1 1 0';
+
+    dividerEl.style.display = open.top && (open.bottom || open.session) ? '' : 'none';
+    divider2El.style.display = open.bottom && open.session ? '' : 'none';
+  }
+
+  function dragDivider(divider, section, pctKey) {
+    divider.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      document.body.classList.add('dragging');
+      const onMove = (ev) => {
+        const top = section.getBoundingClientRect().top;
+        const pct = ((ev.clientY - top) / Math.max(1, document.body.clientHeight)) * 100;
+        state[pctKey] = Math.min(80, Math.max(8, pct));
+        applyLayout();
+      };
+      const onUp = () => {
+        document.body.classList.remove('dragging');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        saveState();
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+  }
+  dragDivider(dividerEl, topSection, 'topPct');
+  dragDivider(divider2El, bottomSection, 'botPct');
 
   // ---------- header: heartbeat / alert / ticker ----------
   function renderHeartbeat() {
@@ -557,6 +585,169 @@
     commitsEl.scrollTop = scrollTop;
   }
 
+  // ---------- markdown (escape-first: all HTML is escaped before formatting) ----------
+  function escapeHtml(s) {
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function inlineMd(s) {
+    return s
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  }
+
+  /** Minimal markdown -> HTML. Input is escaped first, so no raw HTML survives. */
+  function renderMarkdown(text) {
+    const out = [];
+    const lines = escapeHtml(text).split('\n');
+    let i = 0;
+    let listTag = null;
+    const closeList = () => {
+      if (listTag) {
+        out.push('</' + listTag + '>');
+        listTag = null;
+      }
+    };
+    while (i < lines.length) {
+      const line = lines[i];
+      const fence = line.match(/^```/);
+      if (fence) {
+        closeList();
+        const code = [];
+        i++;
+        while (i < lines.length && !lines[i].startsWith('```')) code.push(lines[i++]);
+        i++; // closing fence
+        out.push('<pre class="md-code">' + code.join('\n') + '</pre>');
+        continue;
+      }
+      const heading = line.match(/^(#{1,4})\s+(.*)$/);
+      if (heading) {
+        closeList();
+        const level = Math.min(4, heading[1].length + 2); // h3..h4 sizes, chat-scale
+        out.push(`<div class="md-h md-h${level}">` + inlineMd(heading[2]) + '</div>');
+        i++;
+        continue;
+      }
+      const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+      const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (bullet || numbered) {
+        const tag = bullet ? 'ul' : 'ol';
+        if (listTag !== tag) {
+          closeList();
+          out.push('<' + tag + '>');
+          listTag = tag;
+        }
+        out.push('<li>' + inlineMd((bullet || numbered)[1]) + '</li>');
+        i++;
+        continue;
+      }
+      closeList();
+      const quote = line.match(/^&gt;\s?(.*)$/);
+      if (quote) {
+        out.push('<div class="md-quote">' + inlineMd(quote[1]) + '</div>');
+      } else if (line.trim() === '') {
+        out.push('<div class="md-gap"></div>');
+      } else {
+        out.push('<div>' + inlineMd(line) + '</div>');
+      }
+      i++;
+    }
+    closeList();
+    return out.join('');
+  }
+
+  // ---------- Claude session scrubber ----------
+  const scrubberEl = /** @type {HTMLInputElement} */ ($('scrubber'));
+  const messageCardEl = $('message-card');
+  const sessionTitleEl = $('session-title');
+  const sessionPosEl = $('session-pos');
+  const followBadgeEl = $('follow-badge');
+
+  const KIND_LABEL = { user: 'You', assistant: 'Claude', thinking: 'Claude (thinking)', tool: 'Tool' };
+
+  function sessionTotal() {
+    return session ? session.startIndex + session.messages.length : 0;
+  }
+
+  function currentAbs() {
+    const total = sessionTotal();
+    if (total === 0) return 0;
+    return follow ? total - 1 : Math.min(anchorAbs, total - 1);
+  }
+
+  function renderSession() {
+    if (!session || session.messages.length === 0) {
+      sessionTitleEl.textContent = '';
+      sessionPosEl.textContent = '';
+      followBadgeEl.classList.add('hidden');
+      scrubberEl.max = '0';
+      scrubberEl.value = '0';
+      messageCardEl.textContent = '';
+      messageCardEl.appendChild(
+        el('div', 'message', 'No Claude Code session found for this folder yet.')
+      );
+      return;
+    }
+
+    sessionTitleEl.textContent = session.title ? '· ' + session.title : '';
+    const total = sessionTotal();
+    const abs = currentAbs();
+    scrubberEl.max = String(total - 1);
+    scrubberEl.value = String(abs);
+    sessionPosEl.textContent = `${abs + 1}/${total}`;
+    followBadgeEl.classList.toggle('hidden', !follow);
+
+    const msg = session.messages[abs - session.startIndex];
+    messageCardEl.textContent = '';
+    if (!msg) {
+      messageCardEl.appendChild(
+        el('div', 'message', 'Message no longer available (session window moved).')
+      );
+      return;
+    }
+
+    const head = el('div', 'msg-head');
+    head.append(
+      el('span', 'msg-role msg-role-' + msg.kind, msg.tool ? 'Tool · ' + msg.tool : KIND_LABEL[msg.kind] || msg.kind),
+      el('span', 'msg-time', msg.time ? fmtClock(msg.time) : '')
+    );
+    messageCardEl.appendChild(head);
+
+    const body = el('div', 'msg-body msg-' + msg.kind);
+    if (msg.kind === 'tool') {
+      body.textContent = msg.text || '(no summary)';
+    } else if (msg.kind === 'thinking') {
+      body.textContent = msg.text;
+    } else {
+      body.innerHTML = renderMarkdown(msg.text);
+    }
+    messageCardEl.appendChild(body);
+  }
+
+  function scrubTo(abs) {
+    const total = sessionTotal();
+    if (total === 0) return;
+    const clamped = Math.max(0, Math.min(total - 1, abs));
+    follow = clamped === total - 1; // far right always means "latest"
+    anchorAbs = clamped;
+    renderSession();
+  }
+
+  scrubberEl.addEventListener('input', () => scrubTo(parseInt(scrubberEl.value, 10)));
+  $('msg-prev').addEventListener('click', () => scrubTo(currentAbs() - 1));
+  $('msg-next').addEventListener('click', () => scrubTo(currentAbs() + 1));
+  window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (e.key === 'ArrowLeft') scrubTo(currentAbs() - 1);
+    else if (e.key === 'ArrowRight') scrubTo(currentAbs() + 1);
+  });
+
   // ---------- messages from the extension ----------
   window.addEventListener('message', (e) => {
     const msg = e.data;
@@ -580,6 +771,11 @@
       pendingCommits.delete(msg.hash);
       commitCache.set(msg.hash, { files: msg.files || [], error: msg.error || '' });
       renderCommits();
+    } else if (msg.type === 'session') {
+      const prevId = session && session.id;
+      session = msg.session;
+      if (session && session.id !== prevId) follow = true; // new session: jump to live
+      renderSession();
     }
   });
 
@@ -589,5 +785,6 @@
   renderTicker();
   renderTop();
   renderCommits();
+  renderSession();
   vscode.postMessage({ type: 'ready' });
 })();

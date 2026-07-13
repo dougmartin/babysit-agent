@@ -10,6 +10,7 @@ import {
   getCommitDiff,
   gitRoot,
 } from './git';
+import { SessionTail, findLatestSession, transcriptDir } from './claude';
 
 const REFRESH_DEBOUNCE_MS = 300;
 const MAX_EVENTS = 50;
@@ -71,6 +72,10 @@ class ChangesPanel {
   private activityWhileHidden = false;
   private lastCount = 0;
 
+  private session: SessionTail | undefined;
+  private sessionTimer: NodeJS.Timeout | undefined;
+  private sessionWatcher: fs.FSWatcher | undefined;
+
   static show(context: vscode.ExtensionContext, root: string): void {
     if (ChangesPanel.current) {
       ChangesPanel.current.panel.reveal();
@@ -89,6 +94,15 @@ class ChangesPanel {
     ChangesPanel.current = new ChangesPanel(panel, context, root);
   }
 
+  /** Re-attach to a panel VS Code restored after a window reload. */
+  static restore(
+    panel: vscode.WebviewPanel,
+    context: vscode.ExtensionContext,
+    root: string
+  ): void {
+    ChangesPanel.current = new ChangesPanel(panel, context, root);
+  }
+
   private constructor(
     panel: vscode.WebviewPanel,
     context: vscode.ExtensionContext,
@@ -96,6 +110,11 @@ class ChangesPanel {
   ) {
     this.panel = panel;
     this.root = root;
+    // set options explicitly: restored panels (serializer path) need them re-applied
+    this.panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')],
+    };
     this.panel.webview.html = this.getHtml(context);
 
     this.panel.webview.onDidReceiveMessage(
@@ -137,6 +156,51 @@ class ChangesPanel {
     } catch {
       // .git may be a file (worktree) or unwatchable; the workspace watcher still covers edits
     }
+
+    this.setupSessionWatch();
+  }
+
+  /** Watch Claude Code's transcript folder for this workspace and tail the newest session. */
+  private setupSessionWatch(): void {
+    if (this.sessionWatcher) return;
+    try {
+      this.sessionWatcher = fs.watch(transcriptDir(this.root), () => this.scheduleSessionRefresh());
+      this.disposables.push({ dispose: () => this.sessionWatcher?.close() });
+    } catch {
+      // no transcript folder (yet) — retried from refresh()
+    }
+    this.scheduleSessionRefresh();
+  }
+
+  private scheduleSessionRefresh(): void {
+    if (this.sessionTimer) clearTimeout(this.sessionTimer);
+    this.sessionTimer = setTimeout(() => this.refreshSession(), REFRESH_DEBOUNCE_MS);
+  }
+
+  private async refreshSession(): Promise<void> {
+    const latest = findLatestSession(this.root);
+    if (!latest) {
+      this.panel.webview.postMessage({ type: 'session', session: null });
+      return;
+    }
+    if (!this.session || this.session.file !== latest) {
+      this.session = new SessionTail(latest);
+    }
+    await this.session.readNew();
+    this.postSession();
+  }
+
+  private postSession(): void {
+    if (!this.session) return;
+    this.panel.webview.postMessage({
+      type: 'session',
+      session: {
+        id: this.session.id,
+        title: this.session.title,
+        startIndex: this.session.startIndex,
+        messages: this.session.messages,
+      },
+    });
   }
 
   private onMessage(msg: {
@@ -150,6 +214,7 @@ class ChangesPanel {
       case 'ready':
       case 'refresh':
         this.scheduleRefresh();
+        this.scheduleSessionRefresh();
         break;
       case 'open':
         if (msg.path) this.openFile(msg.path, msg.line);
@@ -270,6 +335,7 @@ class ChangesPanel {
       return;
     }
     this.refreshing = true;
+    this.setupSessionWatch(); // retries if the transcript folder appeared after open
     try {
       const isWatched = watchedMatcher();
       const [files, branch] = await Promise.all([
@@ -308,6 +374,7 @@ class ChangesPanel {
   private dispose(): void {
     ChangesPanel.current = undefined;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    if (this.sessionTimer) clearTimeout(this.sessionTimer);
     for (const d of this.disposables) d.dispose();
   }
 
@@ -363,7 +430,7 @@ class ChangesPanel {
     <div id="list" class="scroll-area"></div>
   </div>
 
-  <div id="divider" title="Drag to resize"></div>
+  <div id="divider" class="divider" title="Drag to resize"></div>
 
   <div id="bottom-section" class="section">
     <div class="section-bar">
@@ -374,31 +441,63 @@ class ChangesPanel {
     <div id="commits" class="scroll-area"></div>
   </div>
 
+  <div id="divider2" class="divider" title="Drag to resize"></div>
+
+  <div id="session-section" class="section">
+    <div class="section-bar">
+      <button class="collapse-btn" id="session-collapse">▾</button>
+      <span class="section-title">Claude session</span>
+      <span id="session-title"></span>
+      <span class="spacer"></span>
+      <span id="session-pos"></span>
+    </div>
+    <div id="scrubber-row">
+      <button id="msg-prev" class="flat-btn" title="Previous message">◀</button>
+      <input id="scrubber" type="range" min="0" max="0" value="0" step="1">
+      <button id="msg-next" class="flat-btn" title="Next message">▶</button>
+      <span id="follow-badge" title="Following the latest message">live</span>
+    </div>
+    <div id="message-card" class="scroll-area"></div>
+  </div>
+
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
   }
 }
 
+async function resolveRoot(): Promise<string | undefined> {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const activeFile = vscode.window.activeTextEditor?.document.uri;
+  const startDir =
+    folder ?? (activeFile?.scheme === 'file' ? path.dirname(activeFile.fsPath) : undefined);
+  return startDir ? gitRoot(startDir) : undefined;
+}
+
 export function activate(context: vscode.ExtensionContext): void {
+  // revive the panel after a window reload (VS Code discards webviews otherwise)
+  context.subscriptions.push(
+    vscode.window.registerWebviewPanelSerializer('babysitAgent.changes', {
+      async deserializeWebviewPanel(panel: vscode.WebviewPanel): Promise<void> {
+        const root = await resolveRoot();
+        if (!root || ChangesPanel.current) {
+          panel.dispose();
+          return;
+        }
+        ChangesPanel.restore(panel, context, root);
+      },
+    })
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand('babysitAgent.showChanges', async () => {
-      // Prefer the workspace folder; fall back to the active editor's file so the
-      // command also works in a window with a file open but no folder.
-      const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      const activeFile = vscode.window.activeTextEditor?.document.uri;
-      const startDir =
-        folder ??
-        (activeFile?.scheme === 'file' ? path.dirname(activeFile.fsPath) : undefined);
-      if (!startDir) {
-        vscode.window.showErrorMessage(
-          'Babysit Agent: open a folder in this window first (File > Open Folder).'
-        );
-        return;
-      }
-      const root = await gitRoot(startDir);
+      // resolveRoot prefers the workspace folder and falls back to the active
+      // editor's file, so the command also works with no folder open.
+      const root = await resolveRoot();
       if (!root) {
-        vscode.window.showErrorMessage(`Babysit Agent: ${startDir} is not in a git repository.`);
+        vscode.window.showErrorMessage(
+          'Babysit Agent: open a folder inside a git repository first (File > Open Folder).'
+        );
         return;
       }
       ChangesPanel.show(context, root);

@@ -26,6 +26,14 @@ upstream/main/master — or the last 30 commits as a fallback — files touched,
 an accordion of commits, latest first. Expanding a commit lazily loads its per-file diffs
 (cached; commits are immutable).
 
+**Third section — the Claude session.** Live view of the most recent Claude Code chat for this
+folder (tailed from `~/.claude/projects/<folder>/`). One message at a time with a range
+scrubber: the far right always means the latest message, and when the thumb is at the far
+right the card follows new messages live ("live" badge); scrub left to anchor on a historical
+message (◀/▶ buttons and arrow keys single-step). Assistant/user text renders as markdown;
+tool calls show the tool name plus a one-line input summary; thinking is dimmed. Switches
+automatically when a new session starts.
+
 **Watching features:**
 
 - **Heartbeat** header: "last change Ns ago · path" so you can tell whether the agent is

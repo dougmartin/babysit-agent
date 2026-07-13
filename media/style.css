@@ -102,7 +102,8 @@ body.dragging {
 }
 
 .section.collapsed .scroll-area,
-.section.collapsed #top-toolbar {
+.section.collapsed #top-toolbar,
+.section.collapsed #scrubber-row {
   display: none;
 }
 
@@ -141,7 +142,7 @@ body.dragging {
   font-size: inherit;
 }
 
-#divider {
+.divider {
   flex: 0 0 5px;
   cursor: row-resize;
   background: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
@@ -149,7 +150,7 @@ body.dragging {
   padding: 1px 0;
 }
 
-#divider:hover {
+.divider:hover {
   background-color: var(--vscode-focusBorder, #007fd4);
   background-clip: content-box;
 }
@@ -445,4 +446,147 @@ body.dragging {
   color: var(--vscode-descriptionForeground, #888);
   background: var(--vscode-editor-lineHighlightBackground, rgba(128, 128, 128, 0.1));
   margin: 4px 0;
+}
+
+/* ---------- Claude session ---------- */
+
+#session-title {
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#session-pos {
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+#scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  flex: 0 0 auto;
+}
+
+#scrubber {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--vscode-button-background, #007fd4);
+}
+
+#follow-badge {
+  font-size: 0.75em;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: var(--vscode-charts-green, #3fb950);
+  color: var(--vscode-editor-background, #fff);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+#message-card {
+  padding: 8px 14px 16px;
+}
+
+.msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0 6px;
+}
+
+.msg-role {
+  font-weight: 600;
+}
+
+.msg-role-user {
+  color: var(--vscode-charts-blue, #3794ff);
+}
+
+.msg-role-assistant {
+  color: var(--vscode-charts-green, #3fb950);
+}
+
+.msg-role-thinking {
+  color: var(--vscode-descriptionForeground, #888);
+}
+
+.msg-role-tool {
+  color: var(--vscode-charts-purple, #b180d7);
+}
+
+.msg-time {
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+}
+
+.msg-body {
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.msg-thinking {
+  opacity: 0.65;
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.msg-tool {
+  font-family: var(--vscode-editor-font-family, monospace);
+  opacity: 0.9;
+  white-space: pre-wrap;
+}
+
+.msg-body code,
+.md-code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.15));
+  border-radius: 3px;
+}
+
+.msg-body code {
+  padding: 0 4px;
+}
+
+.md-code {
+  padding: 8px 10px;
+  margin: 6px 0;
+  overflow-x: auto;
+}
+
+.md-h {
+  font-weight: 700;
+  margin: 8px 0 3px;
+}
+
+.md-h3 {
+  font-size: 1.15em;
+}
+
+.md-h4 {
+  font-size: 1.05em;
+}
+
+.md-quote {
+  border-left: 3px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.4));
+  padding-left: 10px;
+  opacity: 0.85;
+}
+
+.md-gap {
+  height: 0.6em;
+}
+
+.msg-body ul,
+.msg-body ol {
+  margin: 4px 0;
+  padding-left: 22px;
+}
+
+.msg-body a {
+  color: var(--vscode-textLink-foreground, #3794ff);
 }
