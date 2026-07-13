@@ -361,12 +361,59 @@
     return wrap;
   }
 
+  let dragPromptId = null;
+
+  function clearDropMarkers() {
+    for (const c of promptsListEl.querySelectorAll('.drop-above, .drop-below')) {
+      c.classList.remove('drop-above', 'drop-below');
+    }
+  }
+
+  function wirePromptDrag(card, p) {
+    card.draggable = true;
+    card.addEventListener('dragstart', (e) => {
+      dragPromptId = p.id;
+      card.classList.add('dragging-card');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', p.id);
+    });
+    card.addEventListener('dragend', () => {
+      dragPromptId = null;
+      card.classList.remove('dragging-card');
+      clearDropMarkers();
+    });
+    card.addEventListener('dragover', (e) => {
+      if (!dragPromptId || dragPromptId === p.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = card.getBoundingClientRect();
+      clearDropMarkers();
+      card.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-above' : 'drop-below');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('drop-above', 'drop-below'));
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (!dragPromptId || dragPromptId === p.id) return;
+      const rect = card.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height / 2;
+      const ids = prompts.map((x) => x.id).filter((x) => x !== dragPromptId);
+      ids.splice(ids.indexOf(p.id) + (before ? 0 : 1), 0, dragPromptId);
+      const byId = new Map(prompts.map((x) => [x.id, x]));
+      prompts = ids.map((x) => byId.get(x)); // optimistic; extension confirms with a prompts message
+      dragPromptId = null;
+      renderPrompts();
+      vscode.postMessage({ type: 'promptReorder', ids });
+    });
+  }
+
   function renderPromptCard(p) {
     const card = el('div', 'prompt-card');
     if (editingPromptId === p.id) {
       card.appendChild(promptEditor(p));
       return card;
     }
+    // reordering a filtered or mid-edit list is ambiguous — only drag the full list
+    if (!state.promptSearch.trim() && !editingPromptId) wirePromptDrag(card, p);
 
     const head = el('div', 'prompt-head');
     head.appendChild(el('span', 'prompt-title', p.title));

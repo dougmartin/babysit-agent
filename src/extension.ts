@@ -217,6 +217,7 @@ class ChangesPanel {
     id?: string;
     title?: string;
     text?: string;
+    ids?: string[];
   }): void {
     switch (msg.type) {
       case 'ready':
@@ -243,6 +244,11 @@ class ChangesPanel {
         break;
       case 'promptImport':
         this.importPrompts();
+        break;
+      case 'promptReorder':
+        if (Array.isArray(msg.ids)) {
+          this.promptStore.reorder(msg.ids).then(() => this.postPrompts());
+        }
         break;
       case 'open':
         if (msg.path) this.openFile(msg.path, msg.line);

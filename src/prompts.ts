@@ -110,4 +110,20 @@ export class PromptStore {
     this.prompts = this.prompts.filter((x) => x.id !== id);
     await this.save();
   }
+
+  /** Apply a full ordering by id; ids not listed keep their relative order at the end. */
+  async reorder(ids: string[]): Promise<void> {
+    const byId = new Map(this.prompts.map((p) => [p.id, p]));
+    const next: Prompt[] = [];
+    for (const id of ids) {
+      const p = byId.get(id);
+      if (p) {
+        next.push(p);
+        byId.delete(id);
+      }
+    }
+    next.push(...byId.values());
+    this.prompts = next;
+    await this.save();
+  }
 }
