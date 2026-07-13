@@ -547,6 +547,9 @@
       container.classList.add('diff-note');
       return container;
     }
+    // every line of a new file's diff is an addition, so the "+" gutter is pure noise —
+    // the green background already says it; drop it and show the file as it reads
+    const isNewFile = /^new file mode /m.test(diffText);
     let inHunks = false;
     let newLine = 0;
     for (const line of diffText.split('\n')) {
@@ -554,6 +557,7 @@
       if (isHunk) inHunks = true;
       if (!inHunks) continue;
       const row = el('div', 'diff-line');
+      let text = line;
       if (isHunk) {
         row.classList.add('hunk');
         const m = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
@@ -562,6 +566,7 @@
         row.classList.add('add');
         row.dataset.line = String(newLine);
         newLine++;
+        if (isNewFile) text = line.slice(1);
       } else if (line.startsWith('-')) {
         row.classList.add('del');
         row.dataset.line = String(newLine);
@@ -569,7 +574,7 @@
         row.dataset.line = String(newLine);
         newLine++;
       }
-      row.textContent = line === '' ? ' ' : line;
+      row.textContent = text === '' ? ' ' : text;
       container.appendChild(row);
     }
     if (!inHunks) container.textContent = diffText;
