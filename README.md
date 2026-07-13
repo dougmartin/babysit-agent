@@ -34,6 +34,14 @@ message (◀/▶ buttons and arrow keys single-step). Assistant/user text render
 tool calls show the tool name plus a one-line input summary; thinking is dimmed. Switches
 automatically when a new session starts.
 
+**Prompt library.** The "prompts" button in the header toggles a right-hand column (draggable
+vertical divider) holding a reusable prompt library, stored in the extension's global storage
+(`prompts.json`) and shared across all workspaces. Click a prompt to copy it to the clipboard
+(toast confirms); pencil edits in place (title + textarea), trash deletes with confirmation,
+"＋ new" adds, and a search box filters by title/text. "import" bulk-loads prompts from a
+markdown file: `#`/`##` headings become titles and each blank-line-separated paragraph becomes
+its own prompt (multi-paragraph headings get "(2)", "(3)" suffixes).
+
 **Watching features:**
 
 - **Heartbeat** header: "last change Ns ago · path" so you can tell whether the agent is

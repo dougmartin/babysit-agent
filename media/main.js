@@ -15,6 +15,9 @@
     topCollapsed: saved.topCollapsed || false,
     bottomCollapsed: saved.bottomCollapsed || false,
     sessionCollapsed: saved.sessionCollapsed || false,
+    promptsOpen: saved.promptsOpen || false,
+    promptsPct: typeof saved.promptsPct === 'number' ? saved.promptsPct : 35,
+    promptSearch: saved.promptSearch || '',
     mark: saved.mark || null, // { head, hashes: {path: diffHash} }
   };
   const expanded = new Set(saved.expanded || []);
@@ -39,6 +42,10 @@
   let follow = true;
   let anchorAbs = 0; // absolute message index when not following
 
+  /** prompt library */
+  let prompts = [];
+  let editingPromptId = null; // prompt id, or 'new' for a draft
+
   function saveState() {
     vscode.setState({
       sort: state.sort,
@@ -51,6 +58,9 @@
       topCollapsed: state.topCollapsed,
       bottomCollapsed: state.bottomCollapsed,
       sessionCollapsed: state.sessionCollapsed,
+      promptsOpen: state.promptsOpen,
+      promptsPct: state.promptsPct,
+      promptSearch: state.promptSearch,
       mark: state.mark,
       expanded: [...expanded],
       expandedCommits: [...expandedCommits],
@@ -228,7 +238,8 @@
       document.body.classList.add('dragging');
       const onMove = (ev) => {
         const top = section.getBoundingClientRect().top;
-        const pct = ((ev.clientY - top) / Math.max(1, document.body.clientHeight)) * 100;
+        const parentH = section.parentElement ? section.parentElement.clientHeight : 1;
+        const pct = ((ev.clientY - top) / Math.max(1, parentH)) * 100;
         state[pctKey] = Math.min(80, Math.max(8, pct));
         applyLayout();
       };
@@ -244,6 +255,166 @@
   }
   dragDivider(dividerEl, topSection, 'topPct');
   dragDivider(divider2El, bottomSection, 'botPct');
+
+  // ---------- prompts panel (right column) ----------
+  const promptsPanelEl = $('prompts-panel');
+  const vdividerEl = $('vdivider');
+  const promptsToggleEl = $('prompts-toggle');
+  const promptsListEl = $('prompts-list');
+  const promptSearchEl = /** @type {HTMLInputElement} */ ($('prompt-search'));
+  const toastEl = $('toast');
+  let toastTimer;
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 1600);
+  }
+
+  function applyPromptsLayout() {
+    promptsPanelEl.classList.toggle('hidden', !state.promptsOpen);
+    vdividerEl.classList.toggle('hidden', !state.promptsOpen);
+    promptsToggleEl.classList.toggle('active', state.promptsOpen);
+    promptsPanelEl.style.flex = `0 0 ${state.promptsPct}%`;
+  }
+
+  promptsToggleEl.addEventListener('click', () => {
+    state.promptsOpen = !state.promptsOpen;
+    applyPromptsLayout();
+    saveState();
+  });
+
+  vdividerEl.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    document.body.classList.add('dragging-h');
+    const onMove = (ev) => {
+      const w = document.body.clientWidth;
+      state.promptsPct = Math.min(70, Math.max(15, ((w - ev.clientX) / Math.max(1, w)) * 100));
+      applyPromptsLayout();
+    };
+    const onUp = () => {
+      document.body.classList.remove('dragging-h');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      saveState();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+
+  promptSearchEl.value = state.promptSearch;
+  promptSearchEl.addEventListener('input', () => {
+    state.promptSearch = promptSearchEl.value;
+    renderPrompts();
+  });
+
+  $('prompt-import').addEventListener('click', () => vscode.postMessage({ type: 'promptImport' }));
+
+  $('prompt-new').addEventListener('click', () => {
+    editingPromptId = 'new';
+    if (!state.promptsOpen) {
+      state.promptsOpen = true;
+      applyPromptsLayout();
+    }
+    renderPrompts();
+  });
+
+  const PENCIL_ICON =
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M12.9 1.1a1.5 1.5 0 0 1 2.1 2.1l-.9.9-2.1-2.1.9-.9zM10.9 3.1 2 12v2.1h2.1l8.9-8.9-2.1-2.1z"/></svg>';
+
+  function promptEditor(prompt) {
+    const wrap = el('div', 'prompt-editor');
+    const titleInput = /** @type {HTMLInputElement} */ (el('input', 'prompt-title-input'));
+    titleInput.type = 'text';
+    titleInput.placeholder = 'title';
+    titleInput.value = prompt ? prompt.title : '';
+    const textArea = /** @type {HTMLTextAreaElement} */ (el('textarea', 'prompt-textarea'));
+    textArea.placeholder = 'prompt text…';
+    textArea.value = prompt ? prompt.text : '';
+    textArea.rows = 8;
+
+    const actions = el('div', 'prompt-actions');
+    const save = el('button', 'seg-btn active', 'save');
+    const cancel = el('button', 'seg-btn', 'cancel');
+    save.addEventListener('click', () => {
+      const text = textArea.value.trim();
+      if (!text) {
+        toast('Prompt text is empty — not saved');
+        return;
+      }
+      if (prompt) {
+        vscode.postMessage({ type: 'promptUpdate', id: prompt.id, title: titleInput.value, text });
+      } else {
+        vscode.postMessage({ type: 'promptAdd', title: titleInput.value, text });
+      }
+      editingPromptId = null;
+      // list re-renders when the extension posts the updated prompts
+    });
+    cancel.addEventListener('click', () => {
+      editingPromptId = null;
+      renderPrompts();
+    });
+    actions.append(save, cancel);
+    wrap.append(titleInput, textArea, actions);
+    return wrap;
+  }
+
+  function renderPromptCard(p) {
+    const card = el('div', 'prompt-card');
+    if (editingPromptId === p.id) {
+      card.appendChild(promptEditor(p));
+      return card;
+    }
+
+    const head = el('div', 'prompt-head');
+    head.appendChild(el('span', 'prompt-title', p.title));
+    head.appendChild(
+      iconButton('edit-btn', 'Edit prompt', PENCIL_ICON, () => {
+        editingPromptId = p.id;
+        renderPrompts();
+      })
+    );
+    head.appendChild(
+      iconButton('discard-btn', 'Delete prompt', TRASH_ICON, () =>
+        vscode.postMessage({ type: 'promptDelete', id: p.id, title: p.title })
+      )
+    );
+
+    const body = el('div', 'prompt-body');
+    body.innerHTML = renderMarkdown(p.text);
+    body.title = 'Click to copy';
+
+    card.addEventListener('click', (e) => {
+      const t = /** @type {HTMLElement} */ (e.target);
+      if (t.closest('.icon-btn') || t.closest('a')) return;
+      vscode.postMessage({ type: 'copy', text: p.text });
+      toast('Copied “' + p.title + '”');
+    });
+
+    card.append(head, body);
+    return card;
+  }
+
+  function renderPrompts() {
+    saveState();
+    promptsListEl.textContent = '';
+    if (editingPromptId === 'new') {
+      promptsListEl.appendChild(el('div', 'prompt-card')).appendChild(promptEditor(null));
+    }
+    const q = state.promptSearch.trim().toLowerCase();
+    const visible = prompts.filter(
+      (p) => !q || p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q)
+    );
+    if (visible.length === 0 && editingPromptId !== 'new') {
+      promptsListEl.appendChild(
+        el('div', 'message', prompts.length === 0 ? 'No prompts yet — click “＋ new”.' : 'No prompts match the search.')
+      );
+      return;
+    }
+    for (const p of visible) promptsListEl.appendChild(renderPromptCard(p));
+  }
 
   // ---------- header: heartbeat / alert / ticker ----------
   function renderHeartbeat() {
@@ -743,7 +914,7 @@
   $('msg-prev').addEventListener('click', () => scrubTo(currentAbs() - 1));
   $('msg-next').addEventListener('click', () => scrubTo(currentAbs() + 1));
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'ArrowLeft') scrubTo(currentAbs() - 1);
     else if (e.key === 'ArrowRight') scrubTo(currentAbs() + 1);
   });
@@ -776,15 +947,22 @@
       session = msg.session;
       if (session && session.id !== prevId) follow = true; // new session: jump to live
       renderSession();
+    } else if (msg.type === 'prompts') {
+      prompts = msg.prompts || [];
+      renderPrompts();
+    } else if (msg.type === 'toast') {
+      toast(msg.text || '');
     }
   });
 
   // ---------- boot ----------
   applyLayout();
+  applyPromptsLayout();
   renderHeartbeat();
   renderTicker();
   renderTop();
   renderCommits();
   renderSession();
+  renderPrompts();
   vscode.postMessage({ type: 'ready' });
 })();

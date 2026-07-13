@@ -11,6 +11,7 @@ import {
   gitRoot,
 } from './git';
 import { SessionTail, findLatestSession, transcriptDir } from './claude';
+import { PromptStore } from './prompts';
 
 const REFRESH_DEBOUNCE_MS = 300;
 const MAX_EVENTS = 50;
@@ -76,6 +77,8 @@ class ChangesPanel {
   private sessionTimer: NodeJS.Timeout | undefined;
   private sessionWatcher: fs.FSWatcher | undefined;
 
+  private readonly promptStore: PromptStore;
+
   static show(context: vscode.ExtensionContext, root: string): void {
     if (ChangesPanel.current) {
       ChangesPanel.current.panel.reveal();
@@ -110,6 +113,8 @@ class ChangesPanel {
   ) {
     this.panel = panel;
     this.root = root;
+    this.promptStore = new PromptStore(context.globalStorageUri.fsPath);
+    this.promptStore.load().then(() => this.postPrompts());
     // set options explicitly: restored panels (serializer path) need them re-applied
     this.panel.webview.options = {
       enableScripts: true,
@@ -209,12 +214,35 @@ class ChangesPanel {
     line?: number;
     status?: string;
     hash?: string;
+    id?: string;
+    title?: string;
+    text?: string;
   }): void {
     switch (msg.type) {
       case 'ready':
       case 'refresh':
         this.scheduleRefresh();
         this.scheduleSessionRefresh();
+        this.postPrompts();
+        break;
+      case 'copy':
+        vscode.env.clipboard.writeText(msg.text ?? '');
+        break;
+      case 'promptAdd':
+        this.promptStore.add(msg.title ?? '', msg.text ?? '').then(() => this.postPrompts());
+        break;
+      case 'promptUpdate':
+        if (msg.id) {
+          this.promptStore
+            .update(msg.id, msg.title ?? '', msg.text ?? '')
+            .then(() => this.postPrompts());
+        }
+        break;
+      case 'promptDelete':
+        if (msg.id) this.deletePrompt(msg.id, msg.title ?? '');
+        break;
+      case 'promptImport':
+        this.importPrompts();
         break;
       case 'open':
         if (msg.path) this.openFile(msg.path, msg.line);
@@ -256,6 +284,43 @@ class ChangesPanel {
       );
     }
     this.scheduleRefresh();
+  }
+
+  private postPrompts(): void {
+    this.panel.webview.postMessage({ type: 'prompts', prompts: this.promptStore.prompts });
+  }
+
+  private async importPrompts(): Promise<void> {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      openLabel: 'Import prompts',
+      filters: { Markdown: ['md', 'markdown', 'txt'] },
+    });
+    if (!picked?.[0]) return;
+    try {
+      const md = await fs.promises.readFile(picked[0].fsPath, 'utf8');
+      const count = await this.promptStore.importMarkdown(md);
+      this.postPrompts();
+      this.panel.webview.postMessage({
+        type: 'toast',
+        text: count > 0 ? `Imported ${count} prompt${count === 1 ? '' : 's'}` : 'No prompts found in that file',
+      });
+    } catch (err) {
+      vscode.window.showErrorMessage(
+        `Babysit Agent: import failed — ${err instanceof Error ? err.message : err}`
+      );
+    }
+  }
+
+  private async deletePrompt(id: string, title: string): Promise<void> {
+    const choice = await vscode.window.showWarningMessage(
+      `Delete prompt “${title}”? This cannot be undone.`,
+      { modal: true },
+      'Delete'
+    );
+    if (choice !== 'Delete') return;
+    await this.promptStore.remove(id);
+    this.postPrompts();
   }
 
   private async sendCommitDiff(hash: string): Promise<void> {
@@ -404,9 +469,12 @@ class ChangesPanel {
     <span id="heartbeat">waiting for git…</span>
     <span id="watched-alert" class="hidden" title="A watched file has uncommitted changes">⚠ watched file</span>
     <button id="ticker-toggle" class="flat-btn" title="Recent activity">activity ▾</button>
+    <button id="prompts-toggle" class="flat-btn" title="Prompt library">prompts</button>
   </div>
   <div id="ticker" class="hidden"></div>
 
+  <div id="main-row">
+  <div id="left-col">
   <div id="top-section" class="section">
     <div class="section-bar">
       <button class="collapse-btn" id="top-collapse">▾</button>
@@ -459,6 +527,25 @@ class ChangesPanel {
     </div>
     <div id="message-card" class="scroll-area"></div>
   </div>
+  </div>
+
+  <div id="vdivider" class="hidden" title="Drag to resize"></div>
+
+  <div id="prompts-panel" class="hidden">
+    <div class="section-bar">
+      <span class="section-title">Prompts</span>
+      <span class="spacer"></span>
+      <button id="prompt-import" class="flat-btn" title="Bulk-import prompts from a markdown file (headings become titles, each paragraph becomes a prompt)">import</button>
+      <button id="prompt-new" class="flat-btn" title="Add a prompt">＋ new</button>
+    </div>
+    <div id="prompts-toolbar">
+      <input id="prompt-search" type="text" placeholder="search prompts…" spellcheck="false">
+    </div>
+    <div id="prompts-list" class="scroll-area"></div>
+  </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
 
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>

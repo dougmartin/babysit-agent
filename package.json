@@ -2,7 +2,7 @@
   "name": "babysit-agent",
   "displayName": "Babysit Agent",
   "description": "Live accordion view of uncommitted changes in the current workspace",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "dmartin",
   "private": true,
   "engines": {

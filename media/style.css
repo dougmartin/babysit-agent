@@ -590,3 +590,142 @@ body.dragging {
 .msg-body a {
   color: var(--vscode-textLink-foreground, #3794ff);
 }
+
+/* ---------- main row / prompts panel ---------- */
+
+body.dragging-h {
+  cursor: col-resize;
+  user-select: none;
+}
+
+#main-row {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+
+#left-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#vdivider {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  background-clip: content-box;
+  padding: 0 1px;
+}
+
+#vdivider:hover {
+  background-color: var(--vscode-focusBorder, #007fd4);
+  background-clip: content-box;
+}
+
+#prompts-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#prompts-toolbar {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  flex: 0 0 auto;
+}
+
+#prompt-search {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.4));
+  padding: 3px 6px;
+  border-radius: 3px;
+}
+
+.prompt-card {
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding: 8px 12px;
+  cursor: copy;
+}
+
+.prompt-card:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.prompt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 3px;
+}
+
+.prompt-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-body {
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  font-size: 0.95em;
+  opacity: 0.95;
+}
+
+.prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: default;
+}
+
+.prompt-title-input,
+.prompt-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.4));
+  padding: 4px 6px;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.prompt-textarea {
+  resize: vertical;
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.prompt-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* ---------- toast ---------- */
+
+#toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--vscode-notifications-background, #333);
+  color: var(--vscode-notifications-foreground, #eee);
+  border: 1px solid var(--vscode-notifications-border, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  padding: 6px 14px;
+  z-index: 100;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
