@@ -143,42 +143,51 @@ export async function discardFile(root: string, p: string, status: Status): Prom
   }
 }
 
+/** How far back in HEAD's history to look for the branch it was forked from. */
+const PARENT_SEARCH_DEPTH = 2000;
+
 /**
- * The local branch this one is stacked on: of the branches whose tip is an ancestor of
- * HEAD, the one HEAD is fewest commits ahead of. Git records no parent branch, so this
- * is inferred — but it is what makes a branch stacked on another show only its own
- * commits instead of repeating the whole stack's.
+ * The branch this one is stacked on: the nearest other local branch tip in HEAD's own
+ * history. Git records no parent branch, so this is inferred — but it is what makes a
+ * branch stacked on another show only its own commits instead of repeating the stack's.
+ *
+ * A branch just created off another sits *at* HEAD, and is still the right base: the
+ * branch then correctly reports zero commits of its own. Walking `rev-list HEAD` once
+ * (newest first) finds the nearest tip without a merge-base call per branch, which
+ * matters in repos with hundreds of branches.
  */
 async function nearestParentBranch(
   root: string,
-  current: string,
-  head: string
+  current: string
 ): Promise<{ ref: string; mergeBase: string } | undefined> {
   let refs: string;
+  let history: string;
   try {
-    // --merged HEAD is exactly the ancestor set, so no per-branch merge-base call is needed
-    refs = await git(
-      ['for-each-ref', '--merged', 'HEAD', '--format=%(refname:short) %(objectname)', 'refs/heads'],
-      root
-    );
+    [refs, history] = await Promise.all([
+      git(['for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads'], root),
+      git(['rev-list', '-n', String(PARENT_SEARCH_DEPTH), 'HEAD'], root),
+    ]);
   } catch {
     return undefined;
   }
 
-  let best: { ref: string; mergeBase: string; ahead: number } | undefined;
+  const tips = new Map<string, string>(); // commit -> branch at that commit
   for (const line of refs.split('\n')) {
-    const [ref, tip] = line.trim().split(' ');
-    if (!ref || !tip || ref === current || tip === head) continue;
-    let ahead: number;
-    try {
-      ahead = parseInt((await git(['rev-list', '--count', `${tip}..HEAD`], root)).trim(), 10);
-    } catch {
-      continue;
-    }
-    if (!(ahead > 0)) continue;
-    if (!best || ahead < best.ahead) best = { ref, mergeBase: tip, ahead };
+    const sep = line.indexOf(' ');
+    if (sep === -1) continue;
+    const sha = line.slice(0, sep);
+    const ref = line.slice(sep + 1).trim();
+    if (!ref || ref === current || tips.has(sha)) continue;
+    tips.set(sha, ref);
   }
-  return best && { ref: best.ref, mergeBase: best.mergeBase };
+  if (tips.size === 0) return undefined;
+
+  // rev-list only walks ancestors, so the first tip it hits is the nearest parent
+  for (const sha of history.split('\n')) {
+    const ref = tips.get(sha.trim());
+    if (ref) return { ref, mergeBase: sha.trim() };
+  }
+  return undefined;
 }
 
 /**
@@ -211,7 +220,7 @@ export async function collectBranch(root: string): Promise<BranchInfo> {
   let baseRef: string | undefined;
   let range: string | undefined;
 
-  const parent = await nearestParentBranch(root, name, head);
+  const parent = await nearestParentBranch(root, name);
   if (parent) {
     baseRef = parent.ref;
     range = `${parent.mergeBase}..HEAD`;

@@ -778,7 +778,7 @@
     if (!branch) {
       branchTitleEl.textContent = 'Branch';
       branchOverviewEl.textContent = '';
-      commitsEl.appendChild(el('div', 'message', error || 'No branch information.'));
+      commitsEl.appendChild(el('div', 'message', error || 'No commits on this branch yet.'));
       return;
     }
 

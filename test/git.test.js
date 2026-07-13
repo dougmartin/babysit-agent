@@ -65,18 +65,14 @@ test('branch stacked on a branch: base is the nearest parent, not main', async (
   );
 });
 
-test('a fresh branch with no commits of its own falls back past its own tip', async () => {
+test('a fresh branch is based on the branch it was cut from, with no commits of its own', async () => {
   const { root, run } = makeRepo();
   run('checkout', '-q', 'stacked');
-  run('checkout', '-q', '-b', 'stacked-2'); // same tip as `stacked`
+  run('checkout', '-q', '-b', 'stacked-2'); // same tip as `stacked`, nothing committed yet
   const info = await collectBranch(root);
   assert.equal(info.name, 'stacked-2');
-  // `stacked` sits at HEAD, so it cannot be the base; the next nearest ancestor is used
-  assert.equal(info.baseRef, 'feature');
-  assert.deepEqual(
-    info.commits.map((c) => c.subject),
-    ['stacked one']
-  );
+  assert.equal(info.baseRef, 'stacked'); // the branch it was cut from, even though it is at HEAD
+  assert.deepEqual(info.commits, []); // "No commits on this branch yet."
 });
 
 test('sibling branches are ignored: only ancestors of HEAD can be the base', async () => {
