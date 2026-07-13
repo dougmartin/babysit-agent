@@ -1,0 +1,63 @@
+# Babysit Agent
+
+A VS Code extension that shows a live accordion view of all uncommitted changes in the current
+workspace — useful for watching what an AI agent is doing to your repo while it works.
+
+## Usage
+
+Run **Babysit Agent: Show Changes** from the command palette (F1). The panel is split in two
+(draggable divider; each half collapses):
+
+**Top — uncommitted changes.** Every file that differs from `HEAD` (staged, unstaged, and
+untracked):
+
+- Accordion headers show the relative path, a status badge (new / changed / deleted), a
+  `+added −deleted` summary, a discard button (revert to HEAD, with confirmation), and an
+  open-in-editor icon. Expanding shows a unified inline diff; clicking a diff line opens the
+  file at that line.
+- **Filters**: All (default), New, Changed, Deleted — plus a path text filter and
+  expand/collapse-all.
+- **Sort**: Latest change (default), Oldest change, A–Z, Most changes.
+- A blue dot marks files whose diff changed since you last expanded them; rows flash on
+  live updates.
+
+**Bottom — the branch.** An overview line (branch name, commits ahead of the merge-base with
+upstream/main/master — or the last 30 commits as a fallback — files touched, total +/−) above
+an accordion of commits, latest first. Expanding a commit lazily loads its per-file diffs
+(cached; commits are immutable).
+
+**Watching features:**
+
+- **Heartbeat** header: "last change Ns ago · path" so you can tell whether the agent is
+  still working.
+- **Activity ticker**: collapsible log of the last 50 events (created/modified/deleted files,
+  commits) with timestamps.
+- **Watched paths**: files matching `babysitAgent.watchedGlobs` (defaults include `.env*`,
+  lockfiles, `.github/**`, migrations) get a red edge and a header alert when touched.
+- **Mark reviewed**: snapshot the current state; a "since mark" filter then shows only files
+  changed after the mark, and newer commits are dotted.
+- The panel tab title shows the change count and a ● when activity happened while the tab
+  was hidden.
+
+The view refreshes automatically as files change on disk and as git state changes
+(stage/commit).
+
+## Development
+
+```sh
+npm install
+npm run compile   # or: npm run watch
+```
+
+Press F5 ("Run Extension (test-workspace)") — it opens the Extension Development Host on
+`test-workspace/`, a local git repo with sample modified/new/deleted files (gitignored;
+recreate it with a few commits and edits if it goes missing).
+
+To install for real use:
+
+```sh
+npx @vscode/vsce package --allow-missing-repository
+code --install-extension babysit-agent-0.0.1.vsix
+```
+
+then reload any open VS Code windows ("Developer: Reload Window").
