@@ -241,6 +241,12 @@ body.dragging {
   color: var(--vscode-button-foreground);
 }
 
+.flat-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+
 /* ---------- accordion entries ---------- */
 
 .message {
@@ -334,6 +340,14 @@ body.dragging {
 .badge-changed {
   background: rgba(64, 128, 192, 0.25);
   color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d);
+}
+
+.badge-tokens {
+  background: rgba(160, 120, 200, 0.25);
+  color: var(--vscode-charts-purple, #b180d7);
+  text-transform: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .badge-deleted {
@@ -754,10 +768,4 @@ body.dragging-h {
   flex: 1;
   min-width: 0;
   width: auto;
-}
-
-#prompt-search-clear:disabled {
-  opacity: 0.35;
-  cursor: default;
-  background: none;
 }

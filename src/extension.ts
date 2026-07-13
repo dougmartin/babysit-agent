@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -11,7 +12,7 @@ import {
   gitRoot,
 } from './git';
 import { SessionTail, findLatestSession, transcriptDir } from './claude';
-import { PromptStore } from './prompts';
+import { PromptStore, extractTokens, fillTokens, formatPromptsMarkdown } from './prompts';
 
 const REFRESH_DEBOUNCE_MS = 300;
 const MAX_EVENTS = 50;
@@ -45,6 +46,21 @@ function globToRegex(glob: string): RegExp {
   return new RegExp('^' + re + '$');
 }
 
+function config<T>(key: string, fallback: T): T {
+  return vscode.workspace.getConfiguration('babysitAgent').get<T>(key, fallback);
+}
+
+/** Fire-and-forget sound playback; failures are logged, never surfaced to the user. */
+function playSound(): void {
+  const command = config('soundCommand', '').trim();
+  if (!command) return;
+  const [shell, flag] =
+    process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', '/c'] : ['/bin/sh', '-c'];
+  cp.execFile(shell, [flag, command], (err) => {
+    if (err) console.error('Babysit Agent: sound command failed —', err.message);
+  });
+}
+
 function watchedMatcher(): (p: string) => boolean {
   const globs = vscode.workspace
     .getConfiguration('babysitAgent')
@@ -72,6 +88,7 @@ class ChangesPanel {
   private lastActivity: { time: number; text: string } | undefined;
   private activityWhileHidden = false;
   private lastCount = 0;
+  private idleTimer: NodeJS.Timeout | undefined;
 
   private session: SessionTail | undefined;
   private sessionTimer: NodeJS.Timeout | undefined;
@@ -147,7 +164,10 @@ class ChangesPanel {
 
     vscode.workspace.onDidChangeConfiguration(
       (e) => {
-        if (e.affectsConfiguration('babysitAgent')) this.scheduleRefresh();
+        if (!e.affectsConfiguration('babysitAgent')) return;
+        this.scheduleRefresh();
+        // pick up a new idleNotifyMinutes without waiting for the next event
+        if (this.lastActivity) this.armIdleTimer();
       },
       undefined,
       this.disposables
@@ -218,6 +238,7 @@ class ChangesPanel {
     title?: string;
     text?: string;
     ids?: string[];
+    fill?: boolean;
   }): void {
     switch (msg.type) {
       case 'ready':
@@ -227,7 +248,8 @@ class ChangesPanel {
         this.postPrompts();
         break;
       case 'copy':
-        vscode.env.clipboard.writeText(msg.text ?? '');
+        if (msg.fill) this.copyFilled(msg.text ?? '', msg.title ?? '');
+        else vscode.env.clipboard.writeText(msg.text ?? '');
         break;
       case 'promptAdd':
         this.promptStore.add(msg.title ?? '', msg.text ?? '').then(() => this.postPrompts());
@@ -244,6 +266,9 @@ class ChangesPanel {
         break;
       case 'promptImport':
         this.importPrompts();
+        break;
+      case 'promptExport':
+        this.exportPrompts();
         break;
       case 'promptReorder':
         if (Array.isArray(msg.ids)) {
@@ -294,6 +319,56 @@ class ChangesPanel {
 
   private postPrompts(): void {
     this.panel.webview.postMessage({ type: 'prompts', prompts: this.promptStore.prompts });
+  }
+
+  private toast(text: string): void {
+    this.panel.webview.postMessage({ type: 'toast', text });
+  }
+
+  /**
+   * Copy a prompt, asking for a value for each distinct {{token}} first. The webview
+   * toasts for token-free prompts itself; token prompts are toasted from here because
+   * the outcome isn't known until the input boxes resolve.
+   */
+  private async copyFilled(text: string, title: string): Promise<void> {
+    const tokens = extractTokens(text);
+    if (tokens.length === 0) {
+      await vscode.env.clipboard.writeText(text);
+      return;
+    }
+    const values: Record<string, string> = {};
+    for (const token of tokens) {
+      const value = await vscode.window.showInputBox({ prompt: token, ignoreFocusOut: true });
+      if (value === undefined) {
+        this.toast('Copy cancelled');
+        return;
+      }
+      values[token] = value;
+    }
+    await vscode.env.clipboard.writeText(fillTokens(text, values));
+    this.toast(title ? `Copied “${title}”` : 'Copied prompt');
+  }
+
+  private async exportPrompts(): Promise<void> {
+    const target = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(path.join(this.root, 'prompts.md')),
+      saveLabel: 'Export prompts',
+      filters: { Markdown: ['md', 'markdown'] },
+    });
+    if (!target) return;
+    const count = this.promptStore.prompts.length;
+    try {
+      await fs.promises.writeFile(
+        target.fsPath,
+        formatPromptsMarkdown(this.promptStore.prompts),
+        'utf8'
+      );
+      this.toast(`Exported ${count} prompt${count === 1 ? '' : 's'}`);
+    } catch (err) {
+      vscode.window.showErrorMessage(
+        `Babysit Agent: export failed — ${err instanceof Error ? err.message : err}`
+      );
+    }
   }
 
   private async importPrompts(): Promise<void> {
@@ -392,7 +467,34 @@ class ChangesPanel {
       const last = added[added.length - 1];
       this.lastActivity = { time: last.time, text: last.path ?? last.text };
       if (!this.panel.visible) this.activityWhileHidden = true;
+      if (added.some((e) => e.watched) && config('soundOnWatched', false)) playSound();
+      this.armIdleTimer();
     }
+  }
+
+  /**
+   * (Re)start the "agent went quiet" countdown. Called on every burst of activity, so
+   * the warning fires at most once per idle stretch and re-arms when work resumes.
+   */
+  private armIdleTimer(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    const minutes = config('idleNotifyMinutes', 0);
+    if (!(minutes > 0)) return;
+    this.idleTimer = setTimeout(() => this.notifyIdle(minutes), minutes * 60_000);
+  }
+
+  private notifyIdle(minutes: number): void {
+    this.idleTimer = undefined;
+    playSound();
+    vscode.window
+      .showWarningMessage(
+        `Babysit Agent: no activity for ${minutes}m — agent done or stuck?`,
+        'Show panel'
+      )
+      .then((choice) => {
+        if (choice === 'Show panel') this.panel.reveal();
+      });
   }
 
   private updateTitle(): void {
@@ -446,6 +548,7 @@ class ChangesPanel {
     ChangesPanel.current = undefined;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     if (this.sessionTimer) clearTimeout(this.sessionTimer);
+    if (this.idleTimer) clearTimeout(this.idleTimer);
     for (const d of this.disposables) d.dispose();
   }
 
@@ -526,9 +629,11 @@ class ChangesPanel {
       <span id="session-pos"></span>
     </div>
     <div id="scrubber-row">
+      <button id="msg-prev-user" class="flat-btn" title="Previous user message">◀❙</button>
       <button id="msg-prev" class="flat-btn" title="Previous message">◀</button>
       <input id="scrubber" type="range" min="0" max="0" value="0" step="1">
       <button id="msg-next" class="flat-btn" title="Next message">▶</button>
+      <button id="msg-next-user" class="flat-btn" title="Next user message">❙▶</button>
       <span id="follow-badge" title="Following the latest message">live</span>
     </div>
     <div id="message-card" class="scroll-area"></div>
@@ -542,6 +647,7 @@ class ChangesPanel {
       <span class="section-title">Prompts</span>
       <span class="spacer"></span>
       <button id="prompt-import" class="flat-btn" title="Bulk-import prompts from a markdown file (headings become titles, each paragraph becomes a prompt)">import</button>
+      <button id="prompt-export" class="flat-btn" title="Export all prompts to a markdown file">export</button>
       <button id="prompt-new" class="flat-btn" title="Add a prompt">＋ new</button>
     </div>
     <div id="prompts-toolbar">

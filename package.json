@@ -2,7 +2,7 @@
   "name": "babysit-agent",
   "displayName": "Babysit Agent",
   "description": "Live accordion view of uncommitted changes in the current workspace",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "publisher": "dmartin",
   "private": true,
   "engines": {
@@ -40,12 +40,29 @@
             "**/migrations/**"
           ],
           "description": "Glob patterns for sensitive paths. The view raises an alert when a matching file has uncommitted changes."
+        },
+        "babysitAgent.idleNotifyMinutes": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "description": "Minutes of silence after observed activity before warning that the agent may be done or stuck. 0 disables the notification."
+        },
+        "babysitAgent.soundCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Shell command run to play a sound for notifications, e.g. \"paplay /usr/share/sounds/freedesktop/stereo/complete.oga\". Empty disables sound."
+        },
+        "babysitAgent.soundOnWatched": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also play babysitAgent.soundCommand (without a notification) when a watched path is touched."
         }
       }
     }
   },
   "scripts": {
     "compile": "tsc -p ./",
+    "test": "npm run compile && node test/prompts.test.js",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile"
   },

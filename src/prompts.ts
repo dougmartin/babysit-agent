@@ -10,6 +10,40 @@ export interface Prompt {
   updatedAt: number;
 }
 
+/** Matches a `{{name}}` placeholder; the name is trimmed by the callers below. */
+const TOKEN_RE = /\{\{([^{}]*)\}\}/g;
+
+/**
+ * Distinct `{{name}}` placeholders in a prompt, in order of first appearance.
+ * Names are trimmed, so `{{ a }}` and `{{a}}` are the same token.
+ */
+export function extractTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(TOKEN_RE)) {
+    const name = m[1].trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/** Replace every `{{name}}` occurrence with values[name]; unknown tokens are left as-is. */
+export function fillTokens(text: string, values: Record<string, string>): string {
+  return text.replace(TOKEN_RE, (whole, raw: string) => {
+    const name = raw.trim();
+    return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : whole;
+  });
+}
+
+/**
+ * Serialize prompts in the format parsePromptsMarkdown reads back: a `## title`
+ * heading before every prompt, so a prompt's paragraphs can only be attributed to
+ * its own heading. (A prompt whose text has blank lines still re-imports as several
+ * prompts — the importer splits paragraphs; see the README caveat.)
+ */
+export function formatPromptsMarkdown(prompts: { title: string; text: string }[]): string {
+  return prompts.map((p) => `## ${p.title}\n\n${p.text.trim()}\n\n`).join('');
+}
+
 /**
  * Bulk-import parser for a prompts.md-style file: #/## headings name the
  * prompts, and each blank-line-separated paragraph under a heading becomes its

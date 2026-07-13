@@ -30,17 +30,29 @@ an accordion of commits, latest first. Expanding a commit lazily loads its per-f
 folder (tailed from `~/.claude/projects/<folder>/`). One message at a time with a range
 scrubber: the far right always means the latest message, and when the thumb is at the far
 right the card follows new messages live ("live" badge); scrub left to anchor on a historical
-message (◀/▶ buttons and arrow keys single-step). Assistant/user text renders as markdown;
-tool calls show the tool name plus a one-line input summary; thinking is dimmed. Switches
-automatically when a new session starts.
+message (◀/▶ buttons and arrow keys single-step; ◀❙/❙▶ jump to the previous/next *user*
+message, and grey out when there is none in that direction). A copy icon on the message card
+header copies the raw message text. Assistant/user text renders as markdown; tool calls show
+the tool name plus a one-line input summary; thinking is dimmed. Switches automatically when a
+new session starts.
 
 **Prompt library.** The "prompts" button in the header toggles a right-hand column (draggable
 vertical divider) holding a reusable prompt library, stored in the extension's global storage
 (`prompts.json`) and shared across all workspaces. Click a prompt to copy it to the clipboard
 (toast confirms); pencil edits in place (title + textarea), trash deletes with confirmation,
-"＋ new" adds, and a search box filters by title/text. "import" bulk-loads prompts from a
-markdown file: `#`/`##` headings become titles and each blank-line-separated paragraph becomes
-its own prompt (multi-paragraph headings get "(2)", "(3)" suffixes).
+"＋ new" adds, drag reorders, and a search box filters by title/text.
+
+- **Placeholders.** A prompt may contain `{{name}}` tokens. Cards with tokens show a `{{ }}`
+  badge; copying one asks for a value per distinct token (in order of first appearance —
+  repeated tokens are asked once) and copies the filled text. Cancelling any input box aborts
+  the copy with a "Copy cancelled" toast and leaves the clipboard untouched.
+- **import** bulk-loads prompts from a markdown file: `#`/`##` headings become titles and each
+  blank-line-separated paragraph becomes its own prompt (multi-paragraph headings get "(2)",
+  "(3)" suffixes).
+- **export** writes every prompt, in the current order, to a markdown file in that same format
+  (`## title`, blank line, text). Import and export round-trip. Caveat: because the importer
+  splits paragraphs, a prompt whose *text* contains blank lines comes back as several prompts
+  ("Title", "Title (2)", …) on re-import.
 
 **Watching features:**
 
@@ -54,6 +66,14 @@ its own prompt (multi-paragraph headings get "(2)", "(3)" suffixes).
   changed after the mark, and newer commits are dotted.
 - The panel tab title shows the change count and a ● when activity happened while the tab
   was hidden.
+- **Idle notification**: set `babysitAgent.idleNotifyMinutes` (default `0` = off) and, once
+  activity has been observed, N minutes of silence raise a warning — "no activity for Nm —
+  agent done or stuck?" — with a **Show panel** action. It fires once per quiet stretch and
+  re-arms when the agent starts working again.
+- **Sound**: `babysitAgent.soundCommand` (default empty) is a shell command played on the idle
+  notification, e.g. `paplay /usr/share/sounds/freedesktop/stereo/complete.oga`. Set
+  `babysitAgent.soundOnWatched` to also play it — sound only, no popup — when a watched path is
+  touched. Playback errors are logged, never popped up.
 
 The view refreshes automatically as files change on disk and as git state changes
 (stage/commit).
@@ -63,6 +83,7 @@ The view refreshes automatically as files change on disk and as git state change
 ```sh
 npm install
 npm run compile   # or: npm run watch
+npm test          # node tests for the pure logic in src/prompts.ts, run against out/
 ```
 
 Press F5 ("Run Extension (test-workspace)") — it opens the Extension Development Host on

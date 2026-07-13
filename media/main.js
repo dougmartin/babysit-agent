@@ -105,6 +105,19 @@
   const TRASH_ICON =
     '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
     '<path d="M6 2V1h4v1h4v1h-1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3H2V2h4zm-2 1v11h8V3H4zm2 2h1v7H6V5zm3 0h1v7H9V5z"/></svg>';
+  const COPY_ICON =
+    '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M4 1h7l3 3v7h-1V5h-3V2H5v9H4V1zm1 4h6v10H2V5h3zm-2 1v8h7V6H3z"/></svg>';
+
+  /** Distinct {{name}} placeholders in a prompt (mirrors extractTokens in src/prompts.ts). */
+  function promptTokens(text) {
+    const found = [];
+    for (const m of text.matchAll(/\{\{([^{}]*)\}\}/g)) {
+      const name = m[1].trim();
+      if (name && !found.includes(name)) found.push(name);
+    }
+    return found;
+  }
 
   // ---------- static elements ----------
   const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -326,6 +339,7 @@
   });
 
   $('prompt-import').addEventListener('click', () => vscode.postMessage({ type: 'promptImport' }));
+  $('prompt-export').addEventListener('click', () => vscode.postMessage({ type: 'promptExport' }));
 
   $('prompt-new').addEventListener('click', () => {
     editingPromptId = 'new';
@@ -431,8 +445,14 @@
     // reordering a filtered or mid-edit list is ambiguous — only drag the full list
     if (!state.promptSearch.trim() && !editingPromptId) wirePromptDrag(card, p);
 
+    const tokens = promptTokens(p.text);
     const head = el('div', 'prompt-head');
     head.appendChild(el('span', 'prompt-title', p.title));
+    if (tokens.length > 0) {
+      const badge = el('span', 'badge badge-tokens', '{{ }} ' + tokens.length);
+      badge.title = 'Asks for a value when copied: ' + tokens.join(', ');
+      head.appendChild(badge);
+    }
     head.appendChild(
       iconButton('edit-btn', 'Edit prompt', PENCIL_ICON, () => {
         editingPromptId = p.id;
@@ -452,8 +472,10 @@
     card.addEventListener('click', (e) => {
       const t = /** @type {HTMLElement} */ (e.target);
       if (t.closest('.icon-btn') || t.closest('a')) return;
-      vscode.postMessage({ type: 'copy', text: p.text });
-      toast('Copied “' + p.title + '”');
+      // fill:true lets the extension prompt for {{token}} values before copying;
+      // it toasts the outcome itself in that case, since it may end in a cancel
+      vscode.postMessage({ type: 'copy', text: p.text, title: p.title, fill: true });
+      if (tokens.length === 0) toast('Copied “' + p.title + '”');
     });
 
     card.append(head, body);
@@ -904,6 +926,8 @@
   const followBadgeEl = $('follow-badge');
 
   const KIND_LABEL = { user: 'You', assistant: 'Claude', thinking: 'Claude (thinking)', tool: 'Tool' };
+  const prevUserBtn = /** @type {HTMLButtonElement} */ ($('msg-prev-user'));
+  const nextUserBtn = /** @type {HTMLButtonElement} */ ($('msg-next-user'));
 
   function sessionTotal() {
     return session ? session.startIndex + session.messages.length : 0;
@@ -915,7 +939,25 @@
     return follow ? total - 1 : Math.min(anchorAbs, total - 1);
   }
 
+  /** Absolute index of the nearest user message in `dir` (-1/+1), or -1 if there is none. */
+  function findUserMessage(dir) {
+    if (!session) return -1;
+    const total = sessionTotal();
+    for (let abs = currentAbs() + dir; abs >= session.startIndex && abs < total; abs += dir) {
+      const msg = session.messages[abs - session.startIndex];
+      if (msg && msg.kind === 'user') return abs;
+    }
+    return -1;
+  }
+
+  function jumpToUser(dir) {
+    const abs = findUserMessage(dir);
+    if (abs >= 0) scrubTo(abs); // scrubTo drops follow mode unless we land on the latest
+  }
+
   function renderSession() {
+    prevUserBtn.disabled = findUserMessage(-1) < 0;
+    nextUserBtn.disabled = findUserMessage(1) < 0;
     if (!session || session.messages.length === 0) {
       sessionTitleEl.textContent = '';
       sessionPosEl.textContent = '';
@@ -949,7 +991,12 @@
     const head = el('div', 'msg-head');
     head.append(
       el('span', 'msg-role msg-role-' + msg.kind, msg.tool ? 'Tool · ' + msg.tool : KIND_LABEL[msg.kind] || msg.kind),
-      el('span', 'msg-time', msg.time ? fmtClock(msg.time) : '')
+      el('span', 'msg-time', msg.time ? fmtClock(msg.time) : ''),
+      el('span', 'spacer'),
+      iconButton('copy-btn', 'Copy message', COPY_ICON, () => {
+        vscode.postMessage({ type: 'copy', text: msg.text || '' });
+        toast('Copied message');
+      })
     );
     messageCardEl.appendChild(head);
 
@@ -976,6 +1023,8 @@
   scrubberEl.addEventListener('input', () => scrubTo(parseInt(scrubberEl.value, 10)));
   $('msg-prev').addEventListener('click', () => scrubTo(currentAbs() - 1));
   $('msg-next').addEventListener('click', () => scrubTo(currentAbs() + 1));
+  prevUserBtn.addEventListener('click', () => jumpToUser(-1));
+  nextUserBtn.addEventListener('click', () => jumpToUser(1));
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'ArrowLeft') scrubTo(currentAbs() - 1);
