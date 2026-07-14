@@ -382,6 +382,7 @@
         vscode.postMessage({ type: 'promptUpdate', id: prompt.id, title: titleInput.value, text });
       } else {
         vscode.postMessage({ type: 'promptAdd', title: titleInput.value, text });
+        scrollPromptsToEnd = true; // reveal it when the extension posts the new list
       }
       editingPromptId = null;
       // list re-renders when the extension posts the updated prompts
@@ -396,6 +397,7 @@
   }
 
   let dragPromptId = null;
+  let scrollPromptsToEnd = false;
 
   function clearDropMarkers() {
     for (const c of promptsListEl.querySelectorAll('.drop-above, .drop-below')) {
@@ -489,9 +491,7 @@
   function renderPrompts() {
     saveState();
     promptsListEl.textContent = '';
-    if (editingPromptId === 'new') {
-      promptsListEl.appendChild(el('div', 'prompt-card')).appendChild(promptEditor(null));
-    }
+
     const q = state.promptSearch.trim().toLowerCase();
     const visible = prompts.filter(
       (p) => !q || p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q)
@@ -503,6 +503,19 @@
       return;
     }
     for (const p of visible) promptsListEl.appendChild(renderPromptCard(p));
+
+    // a new prompt is appended to the library, so draft it at the bottom — and scroll
+    // there, or the editor opens off-screen in a long list
+    if (editingPromptId === 'new') {
+      const card = promptsListEl.appendChild(el('div', 'prompt-card'));
+      const editor = card.appendChild(promptEditor(null));
+      const title = editor.querySelector('.prompt-title-input');
+      if (title) /** @type {HTMLInputElement} */ (title).focus();
+    }
+    if (editingPromptId === 'new' || scrollPromptsToEnd) {
+      scrollPromptsToEnd = false;
+      promptsListEl.scrollTop = promptsListEl.scrollHeight;
+    }
   }
 
   // ---------- header: heartbeat / alert / ticker ----------

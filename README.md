@@ -47,7 +47,9 @@ new session starts.
 vertical divider) holding a reusable prompt library, stored in the extension's global storage
 (`prompts.json`) and shared across all workspaces. Click a prompt to copy it to the clipboard
 (toast confirms); pencil edits in place (title + textarea), trash deletes with confirmation,
-"＋ new" adds, drag reorders, and a search box filters by title/text.
+"＋ new" appends a prompt (the editor opens at the bottom of the list), drag reorders, and a
+search box filters by title/text. The library file is watched, so a prompt added or edited in
+one VS Code window shows up in every other open window without a reload.
 
 - **Placeholders.** A prompt may contain `{{name}}` tokens. Cards with tokens show a `{{ }}`
   badge; copying one asks for a value per distinct token (in order of first appearance —

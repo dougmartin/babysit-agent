@@ -2,12 +2,62 @@
 //   npm test        (compiles first)
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
+  PromptStore,
   extractTokens,
   fillTokens,
   formatPromptsMarkdown,
   parsePromptsMarkdown,
 } = require('../out/prompts');
+
+function tmpStore() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'babysit-prompts-'));
+  return new PromptStore(dir);
+}
+
+test('add appends to the end of the library', async () => {
+  const store = tmpStore();
+  await store.add('First', 'one');
+  await store.add('Second', 'two');
+  assert.deepEqual(
+    store.prompts.map((p) => p.title),
+    ['First', 'Second']
+  );
+});
+
+test('reloadIfChanged picks up another window write, and ignores our own', async () => {
+  const store = tmpStore();
+  await store.add('Mine', 'one');
+
+  // our own write is already in memory: nothing to report
+  assert.equal(await store.reloadIfChanged(), false);
+
+  // a second window (its own PromptStore over the same file) adds a prompt
+  const other = new PromptStore('', store.filePath);
+  await other.load();
+  await other.add('Theirs', 'two');
+
+  assert.equal(await store.reloadIfChanged(), true);
+  assert.deepEqual(
+    store.prompts.map((p) => p.title),
+    ['Mine', 'Theirs']
+  );
+  assert.equal(await store.reloadIfChanged(), false); // and it settles
+});
+
+test('reloadIfChanged keeps the current list when the file is mid-write', async () => {
+  const store = tmpStore();
+  await store.add('Mine', 'one');
+  fs.writeFileSync(store.filePath, '[{"id": "trunc');
+  assert.equal(await store.reloadIfChanged(), false);
+  assert.deepEqual(
+    store.prompts.map((p) => p.title),
+    ['Mine']
+  );
+});
 
 test('extractTokens: none when the text has no placeholders', () => {
   assert.deepEqual(extractTokens('plain prompt, no tokens {not one} either'), []);

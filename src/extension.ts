@@ -89,6 +89,7 @@ class ChangesPanel {
   private activityWhileHidden = false;
   private lastCount = 0;
   private idleTimer: NodeJS.Timeout | undefined;
+  private promptsTimer: NodeJS.Timeout | undefined;
 
   private session: SessionTail | undefined;
   private sessionTimer: NodeJS.Timeout | undefined;
@@ -132,6 +133,7 @@ class ChangesPanel {
     this.root = root;
     this.promptStore = new PromptStore(context.globalStorageUri.fsPath);
     this.promptStore.load().then(() => this.postPrompts());
+    this.watchPrompts();
     // set options explicitly: restored panels (serializer path) need them re-applied
     this.panel.webview.options = {
       enableScripts: true,
@@ -315,6 +317,32 @@ class ChangesPanel {
       );
     }
     this.scheduleRefresh();
+  }
+
+  /**
+   * prompts.json lives in global storage, so every VS Code window edits the same file.
+   * Watch it and re-post, or a prompt added in one window stays invisible in the others
+   * until they reload.
+   */
+  private watchPrompts(): void {
+    const file = this.promptStore.filePath;
+    const dir = path.dirname(file);
+    try {
+      fs.mkdirSync(dir, { recursive: true }); // the file may not exist yet; the dir must
+      const watcher = fs.watch(dir, (_event, name) => {
+        if (!name || name === path.basename(file)) this.schedulePromptsReload();
+      });
+      this.disposables.push({ dispose: () => watcher.close() });
+    } catch (err) {
+      console.error('Babysit Agent: cannot watch the prompt library —', err);
+    }
+  }
+
+  private schedulePromptsReload(): void {
+    if (this.promptsTimer) clearTimeout(this.promptsTimer);
+    this.promptsTimer = setTimeout(async () => {
+      if (await this.promptStore.reloadIfChanged()) this.postPrompts();
+    }, REFRESH_DEBOUNCE_MS);
   }
 
   private postPrompts(): void {
@@ -549,6 +577,7 @@ class ChangesPanel {
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     if (this.sessionTimer) clearTimeout(this.sessionTimer);
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.promptsTimer) clearTimeout(this.promptsTimer);
     for (const d of this.disposables) d.dispose();
   }
 

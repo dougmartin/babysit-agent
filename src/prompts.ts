@@ -82,18 +82,50 @@ export function parsePromptsMarkdown(md: string): { title: string; text: string 
 /** Prompt library persisted as prompts.json in the extension's global storage. */
 export class PromptStore {
   private readonly file: string;
+  /** exact bytes of our last read/write, so a reload can tell "someone else wrote this" */
+  private lastRead = '';
   prompts: Prompt[] = [];
 
   constructor(storageDir: string, file?: string) {
     this.file = file ?? path.join(storageDir, 'prompts.json');
   }
 
+  get filePath(): string {
+    return this.file;
+  }
+
   async load(): Promise<void> {
     try {
-      const parsed = JSON.parse(await fs.promises.readFile(this.file, 'utf8'));
+      const raw = await fs.promises.readFile(this.file, 'utf8');
+      this.lastRead = raw;
+      const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) this.prompts = parsed;
     } catch {
       this.prompts = []; // first run
+    }
+  }
+
+  /**
+   * Re-read the file if another window wrote it; true when the in-memory list changed.
+   * The library is global storage shared by every VS Code window, so each panel has to
+   * follow the file rather than trust its own copy.
+   */
+  async reloadIfChanged(): Promise<boolean> {
+    let raw: string;
+    try {
+      raw = await fs.promises.readFile(this.file, 'utf8');
+    } catch {
+      return false;
+    }
+    if (raw === this.lastRead) return false; // our own write, or a no-op touch
+    this.lastRead = raw;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return false;
+      this.prompts = parsed;
+      return true;
+    } catch {
+      return false; // mid-write / corrupt: keep what we have, the next event re-reads
     }
   }
 
@@ -113,8 +145,10 @@ export class PromptStore {
   }
 
   private async save(): Promise<void> {
+    const raw = JSON.stringify(this.prompts, null, 2);
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-    await fs.promises.writeFile(this.file, JSON.stringify(this.prompts, null, 2));
+    await fs.promises.writeFile(this.file, raw);
+    this.lastRead = raw;
   }
 
   async add(title: string, text: string): Promise<Prompt> {
@@ -126,7 +160,7 @@ export class PromptStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.prompts.unshift(prompt);
+    this.prompts.push(prompt);
     await this.save();
     return prompt;
   }
