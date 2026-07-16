@@ -26,6 +26,17 @@ export function extractTokens(text: string): string[] {
   return out;
 }
 
+/**
+ * Matches an inline `[MARKER]` placeholder — an all-caps bracketed word like
+ * `[STORY]` or `[FILE PATH]`. A `](` sequence is a markdown link, not a marker.
+ */
+export const INLINE_MARKER_RE = /\[[A-Z][A-Z0-9 _-]*\](?!\()/;
+
+/** True when the text contains an inline `[MARKER]` the user still has to fill in. */
+export function hasInlineMarker(text: string): boolean {
+  return INLINE_MARKER_RE.test(text);
+}
+
 /** Replace every `{{name}}` occurrence with values[name]; unknown tokens are left as-is. */
 export function fillTokens(text: string, values: Record<string, string>): string {
   return text.replace(TOKEN_RE, (whole, raw: string) => {

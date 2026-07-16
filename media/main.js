@@ -518,6 +518,65 @@
     }
   }
 
+  // ---------- clipboard modal ----------
+  const clipOverlayEl = $('clip-overlay');
+  const clipTextEl = /** @type {HTMLTextAreaElement} */ ($('clip-text'));
+  const clipHintEl = $('clip-hint');
+
+  /** Inline [MARKER] placeholder; `](` is a markdown link (mirrors INLINE_MARKER_RE in src/prompts.ts). */
+  const MARKER_RE = /\[[A-Z][A-Z0-9 _-]*\](?!\()/g;
+
+  /** Select the next [MARKER] at or after pos, wrapping to the start; false when there is none. */
+  function selectNextMarker(pos) {
+    const text = clipTextEl.value;
+    MARKER_RE.lastIndex = pos;
+    let m = MARKER_RE.exec(text);
+    if (!m && pos > 0) {
+      MARKER_RE.lastIndex = 0;
+      m = MARKER_RE.exec(text);
+    }
+    if (!m) return false;
+    clipTextEl.setSelectionRange(m.index, m.index + m[0].length);
+    return true;
+  }
+
+  function openClipModal(text, selectMarker) {
+    clipTextEl.value = text;
+    clipOverlayEl.classList.remove('hidden');
+    clipTextEl.focus();
+    const onMarker = selectMarker && selectNextMarker(0);
+    if (!onMarker) clipTextEl.setSelectionRange(0, 0);
+    MARKER_RE.lastIndex = 0;
+    clipHintEl.classList.toggle('hidden', !MARKER_RE.test(text));
+  }
+
+  function closeClipModal() {
+    clipOverlayEl.classList.add('hidden');
+  }
+
+  $('clipboard-toggle').addEventListener('click', () =>
+    vscode.postMessage({ type: 'clipboardRead' })
+  );
+  $('clip-close').addEventListener('click', closeClipModal);
+  $('clip-cancel').addEventListener('click', closeClipModal);
+  $('clip-save').addEventListener('click', () => {
+    vscode.postMessage({ type: 'copy', text: clipTextEl.value });
+    closeClipModal();
+    toast('Clipboard updated');
+  });
+  clipOverlayEl.addEventListener('click', (e) => {
+    if (e.target === clipOverlayEl) closeClipModal();
+  });
+  clipTextEl.addEventListener('keydown', (e) => {
+    // Tab hops to the next [MARKER] so several placeholders can be filled in a row
+    if (e.key === 'Tab' && !e.shiftKey && selectNextMarker(clipTextEl.selectionEnd)) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !clipOverlayEl.classList.contains('hidden')) closeClipModal();
+  });
+
   // ---------- header: heartbeat / alert / ticker ----------
   function renderHeartbeat() {
     if (lastActivity) {
@@ -1084,6 +1143,8 @@
     } else if (msg.type === 'prompts') {
       prompts = msg.prompts || [];
       renderPrompts();
+    } else if (msg.type === 'clipboard') {
+      openClipModal(msg.text || '', !!msg.selectMarker);
     } else if (msg.type === 'toast') {
       toast(msg.text || '');
     }

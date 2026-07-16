@@ -63,6 +63,13 @@ one VS Code window shows up in every other open window without a reload.
   splits paragraphs, a prompt whose *text* contains blank lines comes back as several prompts
   ("Title", "Title (2)", …) on re-import.
 
+**Clipboard modal.** The "clipboard" button in the header opens a modal (80% of the window)
+with the current clipboard in a textarea; "save to clipboard" writes the edited text back,
+"close"/Esc/clicking the backdrop dismisses it. Copying a prompt that contains an inline
+all-caps `[MARKER]` (e.g. `[STORY]` — distinct from `{{name}}` tokens, which are asked for
+via input boxes) opens the modal automatically with the first marker selected, so typing
+replaces it in place; Tab selects the next marker (wrapping around).
+
 **Watching features:**
 
 - **Heartbeat** header: "last change Ns ago · path" so you can tell whether the agent is

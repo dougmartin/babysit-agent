@@ -10,6 +10,7 @@ const {
   extractTokens,
   fillTokens,
   formatPromptsMarkdown,
+  hasInlineMarker,
   parsePromptsMarkdown,
 } = require('../out/prompts');
 
@@ -78,6 +79,17 @@ test('fillTokens: substitutes every occurrence, including whitespace variants', 
 
 test('fillTokens: leaves unknown tokens untouched', () => {
   assert.equal(fillTokens('{{a}} {{c}}', { a: 'x' }), 'x {{c}}');
+});
+
+test('hasInlineMarker: finds all-caps bracketed placeholders', () => {
+  assert.equal(hasInlineMarker('Work on story [STORY] next.'), true);
+  assert.equal(hasInlineMarker('Open [FILE PATH] and [PR-2].'), true);
+});
+
+test('hasInlineMarker: ignores lowercase brackets and markdown links', () => {
+  assert.equal(hasInlineMarker('no markers [here] at all'), false);
+  assert.equal(hasInlineMarker('see [API](https://example.com/docs)'), false);
+  assert.equal(hasInlineMarker('- [ ] a checkbox'), false);
 });
 
 test('formatPromptsMarkdown: import(export(x)) round-trips single-paragraph prompts', () => {

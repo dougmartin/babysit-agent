@@ -12,7 +12,13 @@ import {
   gitRoot,
 } from './git';
 import { SessionTail, findLatestSession, transcriptDir } from './claude';
-import { PromptStore, extractTokens, fillTokens, formatPromptsMarkdown } from './prompts';
+import {
+  PromptStore,
+  extractTokens,
+  fillTokens,
+  formatPromptsMarkdown,
+  hasInlineMarker,
+} from './prompts';
 
 const REFRESH_DEBOUNCE_MS = 300;
 const MAX_EVENTS = 50;
@@ -253,6 +259,9 @@ class ChangesPanel {
         if (msg.fill) this.copyFilled(msg.text ?? '', msg.title ?? '');
         else vscode.env.clipboard.writeText(msg.text ?? '');
         break;
+      case 'clipboardRead':
+        this.sendClipboard();
+        break;
       case 'promptAdd':
         this.promptStore.add(msg.title ?? '', msg.text ?? '').then(() => this.postPrompts());
         break;
@@ -353,28 +362,39 @@ class ChangesPanel {
     this.panel.webview.postMessage({ type: 'toast', text });
   }
 
+  /** Read the system clipboard and hand it to the webview's clipboard modal. */
+  private async sendClipboard(): Promise<void> {
+    const text = await vscode.env.clipboard.readText();
+    this.panel.webview.postMessage({ type: 'clipboard', text });
+  }
+
   /**
    * Copy a prompt, asking for a value for each distinct {{token}} first. The webview
    * toasts for token-free prompts itself; token prompts are toasted from here because
-   * the outcome isn't known until the input boxes resolve.
+   * the outcome isn't known until the input boxes resolve. If the copied text still
+   * carries inline [MARKER] placeholders, the clipboard modal opens over the webview
+   * with the first marker selected, so typing replaces it in place.
    */
   private async copyFilled(text: string, title: string): Promise<void> {
     const tokens = extractTokens(text);
-    if (tokens.length === 0) {
-      await vscode.env.clipboard.writeText(text);
-      return;
-    }
-    const values: Record<string, string> = {};
-    for (const token of tokens) {
-      const value = await vscode.window.showInputBox({ prompt: token, ignoreFocusOut: true });
-      if (value === undefined) {
-        this.toast('Copy cancelled');
-        return;
+    let filled = text;
+    if (tokens.length > 0) {
+      const values: Record<string, string> = {};
+      for (const token of tokens) {
+        const value = await vscode.window.showInputBox({ prompt: token, ignoreFocusOut: true });
+        if (value === undefined) {
+          this.toast('Copy cancelled');
+          return;
+        }
+        values[token] = value;
       }
-      values[token] = value;
+      filled = fillTokens(text, values);
+      this.toast(title ? `Copied “${title}”` : 'Copied prompt');
     }
-    await vscode.env.clipboard.writeText(fillTokens(text, values));
-    this.toast(title ? `Copied “${title}”` : 'Copied prompt');
+    await vscode.env.clipboard.writeText(filled);
+    if (hasInlineMarker(filled)) {
+      this.panel.webview.postMessage({ type: 'clipboard', text: filled, selectMarker: true });
+    }
   }
 
   private async exportPrompts(): Promise<void> {
@@ -607,6 +627,7 @@ class ChangesPanel {
     <span id="heartbeat">waiting for git…</span>
     <span id="watched-alert" class="hidden" title="A watched file has uncommitted changes">⚠ watched file</span>
     <button id="ticker-toggle" class="flat-btn" title="Recent activity">activity ▾</button>
+    <button id="clipboard-toggle" class="flat-btn" title="View and edit the clipboard">clipboard</button>
     <button id="prompts-toggle" class="flat-btn" title="Prompt library">prompts</button>
   </div>
   <div id="ticker" class="hidden"></div>
@@ -685,6 +706,22 @@ class ChangesPanel {
     </div>
     <div id="prompts-list" class="scroll-area"></div>
   </div>
+  </div>
+
+  <div id="clip-overlay" class="hidden">
+    <div id="clip-modal">
+      <div class="section-bar">
+        <span class="section-title">Clipboard</span>
+        <span class="spacer"></span>
+        <button id="clip-close" class="flat-btn" title="Close (Esc)">✕</button>
+      </div>
+      <textarea id="clip-text" spellcheck="false" placeholder="(clipboard is empty)"></textarea>
+      <div id="clip-actions">
+        <span id="clip-hint" class="hidden">Tab selects the next [MARKER]</span>
+        <button id="clip-save" class="seg-btn active">save to clipboard</button>
+        <button id="clip-cancel" class="seg-btn">close</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="hidden"></div>
