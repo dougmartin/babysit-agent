@@ -12,6 +12,7 @@ import {
   gitRoot,
 } from './git';
 import { SessionTail, findLatestSession, transcriptDir } from './claude';
+import { collectOob, namespaceDirs, oobHome } from './oob';
 import {
   PromptStore,
   extractTokens,
@@ -100,6 +101,9 @@ class ChangesPanel {
   private session: SessionTail | undefined;
   private sessionTimer: NodeJS.Timeout | undefined;
   private sessionWatcher: fs.FSWatcher | undefined;
+
+  /** oob home dirs currently being watched, keyed by absolute path */
+  private readonly oobWatchers = new Map<string, fs.FSWatcher>();
 
   private readonly promptStore: PromptStore;
 
@@ -205,6 +209,32 @@ class ChangesPanel {
     this.scheduleSessionRefresh();
   }
 
+  /**
+   * Watch the oob namespace directories so edits made outside the workspace
+   * (Claude writing via the oob MCP server) refresh the panel. Watchers are
+   * (re)established each refresh, picking up namespace dirs created after open.
+   * Non-recursive: catches adds/removes/edits of a namespace's own files, which
+   * is where oob files usually live; deeper nested edits ride the next refresh.
+   */
+  private setupOobWatch(repo: string, branch: string | undefined): void {
+    const dirs = namespaceDirs(oobHome(), repo, branch).map((d) => d.dir);
+    for (const dir of dirs) {
+      if (this.oobWatchers.has(dir)) continue;
+      try {
+        const watcher = fs.watch(dir, () => this.scheduleRefresh());
+        // a deleted/recreated dir (e.g. `oob prune`) kills the watcher; drop it
+        // so the next refresh re-establishes one, and swallow the error event.
+        watcher.on('error', () => {
+          watcher.close();
+          this.oobWatchers.delete(dir);
+        });
+        this.oobWatchers.set(dir, watcher);
+      } catch {
+        // dir does not exist yet; retried on the next refresh
+      }
+    }
+  }
+
   private scheduleSessionRefresh(): void {
     if (this.sessionTimer) clearTimeout(this.sessionTimer);
     this.sessionTimer = setTimeout(() => this.refreshSession(), REFRESH_DEBOUNCE_MS);
@@ -289,6 +319,9 @@ class ChangesPanel {
       case 'open':
         if (msg.path) this.openFile(msg.path, msg.line);
         break;
+      case 'openPath':
+        if (msg.path) this.openAbs(msg.path);
+        break;
       case 'discard':
         if (msg.path) this.discard(msg.path, msg.status === 'new' ? 'new' : 'changed');
         break;
@@ -307,6 +340,13 @@ class ChangesPanel {
     }
     vscode.window.showTextDocument(uri, options).then(undefined, () => {
       vscode.window.showWarningMessage(`Babysit Agent: cannot open ${rel}`);
+    });
+  }
+
+  /** Open a file by absolute path (oob files live outside the workspace). */
+  private openAbs(abs: string): void {
+    vscode.window.showTextDocument(vscode.Uri.file(abs), { preview: false }).then(undefined, () => {
+      vscode.window.showWarningMessage(`Babysit Agent: cannot open ${abs}`);
     });
   }
 
@@ -567,10 +607,14 @@ class ChangesPanel {
       this.computeEvents(files, branch);
       this.lastCount = files.length;
       this.updateTitle();
+      const repo = path.basename(this.root);
+      const oob = collectOob(repo, branch.name);
+      this.setupOobWatch(repo, branch.name);
       this.panel.webview.postMessage({
         type: 'update',
         files,
         branch,
+        oob,
         events: this.events,
         lastActivity: this.lastActivity ?? null,
       });
@@ -579,6 +623,7 @@ class ChangesPanel {
         type: 'update',
         files: [],
         branch: null,
+        oob: [],
         events: this.events,
         lastActivity: this.lastActivity ?? null,
         error: err instanceof Error ? err.message : String(err),
@@ -598,6 +643,8 @@ class ChangesPanel {
     if (this.sessionTimer) clearTimeout(this.sessionTimer);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (this.promptsTimer) clearTimeout(this.promptsTimer);
+    for (const w of this.oobWatchers.values()) w.close();
+    this.oobWatchers.clear();
     for (const d of this.disposables) d.dispose();
   }
 
@@ -687,6 +734,17 @@ class ChangesPanel {
       <span id="follow-badge" title="Following the latest message">live</span>
     </div>
     <div id="message-card" class="scroll-area"></div>
+  </div>
+
+  <div id="divider3" class="divider" title="Drag to resize"></div>
+
+  <div id="oob-section" class="section">
+    <div class="section-bar">
+      <button class="collapse-btn" id="oob-collapse">▾</button>
+      <span class="section-title">oob files</span>
+      <span id="oob-overview"></span>
+    </div>
+    <div id="oob-list" class="scroll-area"></div>
   </div>
   </div>
 

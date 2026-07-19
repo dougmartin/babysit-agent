@@ -12,9 +12,12 @@
     tickerOpen: saved.tickerOpen || false,
     topPct: typeof saved.topPct === 'number' ? saved.topPct : 40,
     botPct: typeof saved.botPct === 'number' ? saved.botPct : 30,
+    sessionPct: typeof saved.sessionPct === 'number' ? saved.sessionPct : 25,
+    oobPct: typeof saved.oobPct === 'number' ? saved.oobPct : 20,
     topCollapsed: saved.topCollapsed || false,
     bottomCollapsed: saved.bottomCollapsed || false,
     sessionCollapsed: saved.sessionCollapsed || false,
+    oobCollapsed: saved.oobCollapsed || false,
     promptsOpen: saved.promptsOpen || false,
     promptsPct: typeof saved.promptsPct === 'number' ? saved.promptsPct : 35,
     promptSearch: saved.promptSearch || '',
@@ -22,12 +25,16 @@
   };
   const expanded = new Set(saved.expanded || []);
   const expandedCommits = new Set(saved.expandedCommits || []);
+  /** @type {Set<string>} absolute paths of expanded oob files */
+  const oobExpanded = new Set(saved.oobExpanded || []);
   /** @type {Map<string, string>} path -> last diff-hash the user has "seen" */
   const seen = new Map(Object.entries(saved.seen || {}));
 
   /** current data from the extension */
   let files = [];
   let branch = null;
+  /** oob file groups from the extension: [{namespace, label, dir, files}] */
+  let oobGroups = [];
   let events = [];
   let lastActivity = null;
   let error = '';
@@ -55,15 +62,19 @@
       tickerOpen: state.tickerOpen,
       topPct: state.topPct,
       botPct: state.botPct,
+      sessionPct: state.sessionPct,
+      oobPct: state.oobPct,
       topCollapsed: state.topCollapsed,
       bottomCollapsed: state.bottomCollapsed,
       sessionCollapsed: state.sessionCollapsed,
+      oobCollapsed: state.oobCollapsed,
       promptsOpen: state.promptsOpen,
       promptsPct: state.promptsPct,
       promptSearch: state.promptSearch,
       mark: state.mark,
       expanded: [...expanded],
       expandedCommits: [...expandedCommits],
+      oobExpanded: [...oobExpanded],
       seen: Object.fromEntries(seen),
     });
   }
@@ -198,66 +209,90 @@
     saveState();
   });
 
-  // ---------- split layout (three sections, two dividers) ----------
+  // ---------- split layout (four sections, three dividers) ----------
   const sessionSection = $('session-section');
+  const oobSection = $('oob-section');
   const divider2El = $('divider2');
+  const divider3El = $('divider3');
 
-  for (const [btn, key] of [
-    ['top-collapse', 'topCollapsed'],
-    ['bottom-collapse', 'bottomCollapsed'],
-    ['session-collapse', 'sessionCollapsed'],
-  ]) {
+  // ordered top-to-bottom; DIVIDERS[i] sits between SECTIONS[i] and SECTIONS[i+1]
+  const SECTIONS = [
+    { el: topSection, collapse: 'top-collapse', collapsedKey: 'topCollapsed', pctKey: 'topPct' },
+    { el: bottomSection, collapse: 'bottom-collapse', collapsedKey: 'bottomCollapsed', pctKey: 'botPct' },
+    { el: sessionSection, collapse: 'session-collapse', collapsedKey: 'sessionCollapsed', pctKey: 'sessionPct' },
+    { el: oobSection, collapse: 'oob-collapse', collapsedKey: 'oobCollapsed', pctKey: 'oobPct' },
+  ];
+  const DIVIDERS = [dividerEl, divider2El, divider3El];
+
+  for (const s of SECTIONS) {
     // the whole bar toggles the section; controls sitting in it (mark reviewed,
     // since mark, …) do their own thing — only the chevron button falls through
-    $(btn).closest('.section-bar').addEventListener('click', (e) => {
+    $(s.collapse).closest('.section-bar').addEventListener('click', (e) => {
       const t = /** @type {HTMLElement} */ (e.target);
       if (t.closest('button, input, select, a') && !t.closest('.collapse-btn')) return;
-      state[key] = !state[key];
+      state[s.collapsedKey] = !state[s.collapsedKey];
       applyLayout();
       saveState();
     });
   }
 
-  function applyLayout() {
-    const open = {
-      top: !state.topCollapsed,
-      bottom: !state.bottomCollapsed,
-      session: !state.sessionCollapsed,
-    };
-    topSection.classList.toggle('collapsed', !open.top);
-    bottomSection.classList.toggle('collapsed', !open.bottom);
-    sessionSection.classList.toggle('collapsed', !open.session);
-    $('top-collapse').textContent = open.top ? '▾' : '▸';
-    $('bottom-collapse').textContent = open.bottom ? '▾' : '▸';
-    $('session-collapse').textContent = open.session ? '▾' : '▸';
-
-    // last open section stretches; earlier open sections keep their percentage
-    const lastOpen = open.session ? 'session' : open.bottom ? 'bottom' : 'top';
-    topSection.style.flex = !open.top
-      ? '0 0 auto'
-      : lastOpen === 'top'
-        ? '1 1 0'
-        : `0 0 ${state.topPct}%`;
-    bottomSection.style.flex = !open.bottom
-      ? '0 0 auto'
-      : lastOpen === 'bottom'
-        ? '1 1 0'
-        : `0 0 ${state.botPct}%`;
-    sessionSection.style.flex = !open.session ? '0 0 auto' : '1 1 0';
-
-    dividerEl.style.display = open.top && (open.bottom || open.session) ? '' : 'none';
-    divider2El.style.display = open.bottom && open.session ? '' : 'none';
+  // The pct values are relative weights: every open section is sized to its
+  // share of the open sections' total, so the column is always fully split
+  // between them (no single section absorbs the remainder and starves).
+  function openWeightSum() {
+    let s = 0;
+    SECTIONS.forEach((sec) => {
+      if (!state[sec.collapsedKey]) s += state[sec.pctKey];
+    });
+    return s || 1;
   }
 
-  function dragDivider(divider, section, pctKey) {
+  function applyLayout() {
+    const openFlags = SECTIONS.map((s) => !state[s.collapsedKey]);
+    const sum = openWeightSum();
+    SECTIONS.forEach((s, i) => {
+      const open = openFlags[i];
+      s.el.classList.toggle('collapsed', !open);
+      $(s.collapse).textContent = open ? '▾' : '▸';
+      s.el.style.flex = open ? `1 1 ${(state[s.pctKey] / sum) * 100}%` : '0 0 auto';
+    });
+    DIVIDERS.forEach((d, i) => {
+      const anyLaterOpen = openFlags.slice(i + 1).some(Boolean);
+      d.style.display = openFlags[i] && anyLaterOpen ? '' : 'none';
+    });
+  }
+
+  // A divider is a two-pane splitter: dragging it moves the boundary between the
+  // section above it and the next open section below, transferring weight only
+  // between that pair, so the other sections keep their sizes.
+  function dragDivider(divider, aboveIdx) {
     divider.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      const above = SECTIONS[aboveIdx];
+      let belowIdx = -1;
+      for (let i = aboveIdx + 1; i < SECTIONS.length; i++) {
+        if (!state[SECTIONS[i].collapsedKey]) {
+          belowIdx = i;
+          break;
+        }
+      }
+      if (belowIdx === -1) return; // nothing open below; divider is hidden anyway
+      const below = SECTIONS[belowIdx];
+      const parent = above.el.parentElement;
+      const parentH = parent ? parent.clientHeight : 1;
+      const sum = openWeightSum();
+      const top = above.el.getBoundingClientRect().top;
+      const pairWeight = state[above.pctKey] + state[below.pctKey];
+      const pairPx = (pairWeight / sum) * parentH;
+      const minPx = 30;
+
       document.body.classList.add('dragging');
       const onMove = (ev) => {
-        const top = section.getBoundingClientRect().top;
-        const parentH = section.parentElement ? section.parentElement.clientHeight : 1;
-        const pct = ((ev.clientY - top) / Math.max(1, parentH)) * 100;
-        state[pctKey] = Math.min(80, Math.max(8, pct));
+        let abovePx = ev.clientY - top;
+        abovePx = Math.max(minPx, Math.min(pairPx - minPx, abovePx));
+        const aboveWeight = (abovePx / Math.max(1, parentH)) * sum;
+        state[above.pctKey] = aboveWeight;
+        state[below.pctKey] = pairWeight - aboveWeight;
         applyLayout();
       };
       const onUp = () => {
@@ -270,8 +305,9 @@
       window.addEventListener('mouseup', onUp);
     });
   }
-  dragDivider(dividerEl, topSection, 'topPct');
-  dragDivider(divider2El, bottomSection, 'botPct');
+  dragDivider(dividerEl, 0);
+  dragDivider(divider2El, 1);
+  dragDivider(divider3El, 2);
 
   // ---------- prompts panel (right column) ----------
   const promptsPanelEl = $('prompts-panel');
@@ -812,6 +848,76 @@
     saveState(); // seen may have been updated while rendering expanded entries
   }
 
+  // ---------- oob section: out-of-band files ----------
+  const oobListEl = $('oob-list');
+  const oobOverviewEl = $('oob-overview');
+
+  /** Plain (uncolored) file body — the changes accordion viewer, minus the diff coloring. */
+  function renderOobBody(f) {
+    if (f.binary) {
+      const note = el('div', 'diff-note', 'Binary file — no preview.');
+      return note;
+    }
+    const container = el('div', 'diff oob-plain clickable');
+    if (!f.content) {
+      container.appendChild(el('div', 'diff-line', ' '));
+    } else {
+      for (const line of f.content.split('\n')) {
+        container.appendChild(el('div', 'diff-line', line === '' ? ' ' : line));
+      }
+    }
+    if (f.truncated) container.appendChild(el('div', 'diff-note', '… (truncated)'));
+    container.addEventListener('click', () => vscode.postMessage({ type: 'openPath', path: f.fsPath }));
+    return container;
+  }
+
+  function renderOobEntry(f) {
+    const entry = el('div', 'entry');
+    const isOpen = oobExpanded.has(f.fsPath);
+
+    const header = el('div', 'header');
+    header.title = f.fsPath;
+    const chevron = el('span', 'chevron' + (isOpen ? ' open' : ''), '›');
+    const name = el('span', 'path', f.path);
+    header.append(chevron, name, el('span', 'spacer'));
+    header.appendChild(
+      iconButton('open-btn', 'Open in editor', OPEN_ICON, () =>
+        vscode.postMessage({ type: 'openPath', path: f.fsPath })
+      )
+    );
+
+    const body = el('div', 'body');
+    if (isOpen) body.appendChild(renderOobBody(f));
+    else body.style.display = 'none';
+
+    header.addEventListener('click', () => {
+      if (oobExpanded.has(f.fsPath)) oobExpanded.delete(f.fsPath);
+      else oobExpanded.add(f.fsPath);
+      renderOob();
+    });
+
+    entry.append(header, body);
+    return entry;
+  }
+
+  function renderOob() {
+    const scrollTop = oobListEl.scrollTop;
+    oobListEl.textContent = '';
+    const total = oobGroups.reduce((n, g) => n + g.files.length, 0);
+    oobOverviewEl.textContent = total ? `${total} file${total === 1 ? '' : 's'}` : '';
+
+    for (const g of oobGroups) {
+      oobListEl.appendChild(el('div', 'oob-group', g.label));
+      if (g.files.length === 0) {
+        oobListEl.appendChild(el('div', 'oob-empty', '(none)'));
+      } else {
+        for (const f of g.files) oobListEl.appendChild(renderOobEntry(f));
+      }
+    }
+    oobListEl.scrollTop = scrollTop;
+    saveState();
+  }
+
   // ---------- bottom section: branch commits ----------
   function commitIsSinceMark(hash) {
     if (!state.mark) return false;
@@ -1123,6 +1229,7 @@
       }
       files = msg.files;
       branch = msg.branch;
+      oobGroups = msg.oob || [];
       events = msg.events || [];
       lastActivity = msg.lastActivity;
       error = msg.error || '';
@@ -1130,6 +1237,7 @@
       renderTicker();
       renderTop();
       renderCommits();
+      renderOob();
       prevHashes = newHashes;
     } else if (msg.type === 'commitDiff') {
       pendingCommits.delete(msg.hash);
@@ -1158,6 +1266,7 @@
   renderTop();
   renderCommits();
   renderSession();
+  renderOob();
   renderPrompts();
   vscode.postMessage({ type: 'ready' });
 })();

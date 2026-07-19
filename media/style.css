@@ -475,6 +475,32 @@ body.dragging {
   margin: 4px 0;
 }
 
+/* ---------- oob files ---------- */
+.oob-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 3px 12px;
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground, #888);
+  background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.12));
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
+.oob-empty {
+  padding: 4px 12px 6px 24px;
+  opacity: 0.6;
+  font-style: italic;
+}
+
+/* the oob body reuses the diff viewer, without the add/del coloring */
+.oob-plain .diff-line {
+  color: var(--vscode-editor-foreground);
+}
+
 /* ---------- Claude session ---------- */
 
 #session-title {

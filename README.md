@@ -43,6 +43,14 @@ header copies the raw message text. Assistant/user text renders as markdown; too
 the tool name plus a one-line input summary; thinking is dimmed. Switches automatically when a
 new session starts.
 
+**Fourth section — oob files.** Lists the [out-of-band files](https://github.com/dougmartin/oob)
+related to this repo, read straight from `~/oob` (honouring `OOB_HOME`): the current branch's
+files first, then the repo's, then all global files, each under a namespace header. It reuses
+the same accordion viewer as the changes list — expand a row to read the file inline — but the
+text is shown plain, without diff coloring. Click the body or the open icon to open the real
+file in an editor. The oob directories are watched, so files Claude writes through the oob MCP
+server show up live.
+
 **Prompt library.** The "prompts" button in the header toggles a right-hand column (draggable
 vertical divider) holding a reusable prompt library, stored in the extension's global storage
 (`prompts.json`) and shared across all workspaces. Click a prompt to copy it to the clipboard
