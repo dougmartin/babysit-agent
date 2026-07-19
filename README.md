@@ -1,7 +1,10 @@
 # Babysit Agent
 
-A VS Code extension that shows a live accordion view of all uncommitted changes in the current
-workspace — useful for watching what an AI agent is doing to your repo while it works.
+A VS Code extension for watching what an AI agent is doing to your repo while it works. A live,
+auto-refreshing panel stacks the uncommitted changes, the branch's commits, the current Claude
+Code session, and the repo's out-of-band files — each an accordion you expand to read inline.
+Alongside it sit a reusable prompt library, a clipboard editor, and watch/idle/heartbeat cues
+that tell you at a glance whether the agent is still working, done, or stuck.
 
 ## Usage
 
